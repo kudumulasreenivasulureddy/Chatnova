@@ -1826,7 +1826,7 @@ function CreateGroupScreen({ T, onBack, onCreated }) {
 }
 
 /* ---------------- Message bubble ---------------- */
-function MessageBubble({ T, m, mine, meId, senderName, onReply, onEdit, onDelete, onReact, onStar, onPin, onForward, onStopLive }) {
+function MessageBubble({ T, m, mine, meId, senderName, onReply, onCopy, onEdit, onDelete, onReact, onStar, onPin, onForward, onStopLive }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(m.text);
@@ -1930,6 +1930,7 @@ function MessageBubble({ T, m, mine, meId, senderName, onReply, onEdit, onDelete
         {menuOpen && (
           <div style={{ display: "flex", justifyContent: mine ? "flex-end" : "flex-start", gap: 6, marginTop: 6, flexWrap: "wrap" }}>
             {onReply && <button title="Reply" onClick={() => { onReply(m); setMenuOpen(false); }} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 999, padding: 6 }}><CornerUpLeft size={12} color={green} /></button>}
+            {onCopy && m.kind === "text" && m.text && <button title="Copy text" onClick={() => { onCopy(m.text); setMenuOpen(false); }} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 999, padding: 6 }}><Copy size={12} color={T.textMuted} /></button>}
             <button onClick={() => onReact(m.id, "❤️")} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 999, padding: 6 }}><Heart size={12} color="#E0708A" /></button>
             <button onClick={() => onStar(m.id, !isStarred)} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 999, padding: 6 }}><Star size={12} color={isStarred ? "#F5C518" : T.textMuted} fill={isStarred ? "#F5C518" : "none"} /></button>
             <button onClick={() => onForward(m.id)} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 999, padding: 6 }}><Forward size={12} color={T.textMuted} /></button>
@@ -2045,6 +2046,10 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
   const [locationPickerOpen, setLocationPickerOpen] = useState(false);
   const [replyTo, setReplyTo] = useState(null);
   const [showScrollBtn, setShowScrollBtn] = useState(false);
+  const [chatSearchOpen, setChatSearchOpen] = useState(false);
+  const [chatSearchQuery, setChatSearchQuery] = useState("");
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const [uploadingFile, setUploadingFile] = useState(false);
   const scrollRef = useRef(null);
   const fileInputRef = useRef(null);
   const typingTimeout = useRef(null);
@@ -2261,13 +2266,53 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
   };
   const cancelScheduled = async (id) => { await api.cancelScheduled(id); refreshScheduled(); };
 
+  const uploadAndSendFile = async (file) => {
+    if (!file) return;
+    setUploadingFile(true);
+    try {
+      const { fileUrl, kind, originalName } = await api.uploadFile(file);
+      await send({ text: originalName, kind, fileUrl });
+    } catch (err) {
+      onNotify?.({ title: "Upload failed", body: err.message || "File could not be uploaded", tone: "error" });
+    } finally {
+      setUploadingFile(false);
+    }
+  };
+
   const handleFile = async (e) => {
     const file = e.target.files?.[0];
     e.target.value = "";
-    if (!file) return;
-    const { fileUrl, kind, originalName } = await api.uploadFile(file);
-    send({ text: originalName, kind, fileUrl });
+    await uploadAndSendFile(file);
   };
+
+  const copyMessageText = async (val) => {
+    try {
+      await navigator.clipboard.writeText(val);
+      onNotify?.({ title: "Copied", body: "Message copied to clipboard.", tone: "success", durationMs: 2000 });
+    } catch {
+      onNotify?.({ title: "Copy failed", body: "Clipboard access denied.", tone: "error" });
+    }
+  };
+
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === "Escape") {
+        setReplyTo(null);
+        setChatSearchOpen(false);
+        setChatSearchQuery("");
+        setEmojiOpen(false);
+        setStickerOpen(false);
+        setPollOpen(false);
+        setLocationPickerOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const visibleMessages = chatSearchQuery.trim()
+    ? messages.filter((m) => (m.text || "").toLowerCase().includes(chatSearchQuery.trim().toLowerCase()))
+    : messages;
 
   const startRecording = async () => {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -2362,7 +2407,24 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
       : (online ? "online" : formatLastSeen(lastSeen?.[chat.otherUser?.id]));
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card, position: "relative" }}>
+    <div
+      style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card, position: "relative" }}
+      onDragOver={(e) => { e.preventDefault(); if (!isDraggingFile) setIsDraggingFile(true); }}
+      onDragLeave={(e) => { if (e.currentTarget === e.target || !e.currentTarget.contains(e.relatedTarget)) setIsDraggingFile(false); }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setIsDraggingFile(false);
+        const file = e.dataTransfer?.files?.[0];
+        if (file) uploadAndSendFile(file);
+      }}
+    >
+      {isDraggingFile && (
+        <div className="cn-drop-overlay">
+          <Paperclip size={34} color={green} />
+          <p style={{ margin: 0, fontSize: 16, fontWeight: 800, color: T.text }}>Drop file to send</p>
+          <p style={{ margin: 0, fontSize: 12, color: T.textMuted }}>Images, video, audio, PDF, Word, Excel, or text (max 10 MB)</p>
+        </div>
+      )}
       <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 16px", borderBottom: `1px solid ${T.border}`, background: T.card, zIndex: 3 }}>
         <button className="cn-icon-btn" onClick={onBack} title="Back"><ChevronLeft size={20} color={T.text} /></button>
         {chat.type === "group" ? (
@@ -2387,6 +2449,7 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
           </button>
         )}
         <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
+          <button className="cn-icon-btn" title="Search in chat" onClick={() => { setChatSearchOpen((v) => !v); setChatSearchQuery(""); }}><Search size={17} color={chatSearchOpen ? green : T.textMuted} /></button>
           <button className="cn-icon-btn" title="Voice call" onClick={() => onStartCall(chat, "voice")}><Phone size={18} color={T.textMuted} /></button>
           <button className="cn-icon-btn" title="Video call" onClick={() => onStartCall(chat, "video")}><VideoIcon size={18} color={T.textMuted} /></button>
           <button className="cn-icon-btn" title="AI tools" onClick={() => setAiPanelOpen((v) => !v)}><Sparkles size={18} color={aiPanelOpen ? violet : T.textMuted} /></button>
@@ -2398,6 +2461,25 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
           )}
         </div>
       </div>
+
+      {chatSearchOpen && (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 14px", background: T.card, borderBottom: `1px solid ${T.border}` }}>
+          <Search size={15} color={T.textMuted} />
+          <input
+            autoFocus
+            value={chatSearchQuery}
+            onChange={(e) => setChatSearchQuery(e.target.value)}
+            placeholder="Search messages in this chat…"
+            style={{ flex: 1, border: "none", outline: "none", background: "transparent", fontSize: 13, color: T.text }}
+          />
+          {chatSearchQuery && (
+            <span style={{ fontSize: 11, color: T.textMuted, fontWeight: 600 }}>
+              {visibleMessages.length} found
+            </span>
+          )}
+          <button className="cn-icon-btn" onClick={() => { setChatSearchOpen(false); setChatSearchQuery(""); }}><X size={15} color={T.textMuted} /></button>
+        </div>
+      )}
 
       {invitePanelOpen && chat.type === "group" && (
         <GroupInvitePanel T={T} chat={chat} onClose={() => setInvitePanelOpen(false)} />
@@ -2442,15 +2524,17 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
         className={!wallpaper ? (T.bg === "#0B141A" ? "cn-chat-canvas-dark" : "cn-chat-canvas-light") : ""}
         style={{ flex: 1, overflowY: "auto", padding: "18px clamp(12px, 4vw, 48px)", ...(wallpaper ? { background: wallpaper } : {}) }}
       >
-        {messages.length === 0 ? (
+        {visibleMessages.length === 0 ? (
           <div style={{ display: "flex", justifyContent: "center", marginTop: 40 }}>
             <span className="cn-date-pill" style={{ background: T.card, color: T.textMuted }}>
-              {chat.isSecret ? "Messages are end-to-end encrypted 🔒" : "No messages yet — say hello!"}
+              {chatSearchQuery.trim()
+                ? `No messages match "${chatSearchQuery.trim()}"`
+                : (chat.isSecret ? "Messages are end-to-end encrypted 🔒" : "No messages yet — say hello!")}
             </span>
           </div>
         ) : (
-          messages.map((m, i) => {
-            const prev = messages[i - 1];
+          visibleMessages.map((m, i) => {
+            const prev = visibleMessages[i - 1];
             const showDate = !prev || new Date(prev.time).toDateString() !== new Date(m.time).toDateString();
             const senderName = chat.type === "group" && m.from !== me.id
               ? (detail?.members?.find((u) => u.id === m.from)?.name || null)
@@ -2464,7 +2548,7 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
                     </span>
                   </div>
                 )}
-                <MessageBubble T={T} m={m} mine={m.from === me.id} meId={me.id} senderName={senderName} onReply={setReplyTo} onEdit={editMsg} onDelete={deleteMsg} onReact={reactMsg} onStar={starMsg} onPin={pinMsg} onForward={setForwardingId} onStopLive={stopLive} />
+                <MessageBubble T={T} m={m} mine={m.from === me.id} meId={me.id} senderName={senderName} onReply={setReplyTo} onCopy={copyMessageText} onEdit={editMsg} onDelete={deleteMsg} onReact={reactMsg} onStar={starMsg} onPin={pinMsg} onForward={setForwardingId} onStopLive={stopLive} />
               </React.Fragment>
             );
           })
@@ -2574,7 +2658,9 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
         <button className="cn-icon-btn" title="Emoji" onClick={() => setEmojiOpen((v) => !v)}><Smile size={19} color={emojiOpen ? green : T.textMuted} /></button>
         <button className="cn-icon-btn" title="Stickers" onClick={() => setStickerOpen((v) => !v)}><Sticker size={19} color={stickerOpen ? green : T.textMuted} /></button>
         <button className="cn-icon-btn" title="Create poll" onClick={() => setPollOpen((v) => !v)}><BarChart3 size={18} color={pollOpen ? green : T.textMuted} /></button>
-        <button className="cn-icon-btn" title="Attach file" onClick={() => fileInputRef.current?.click()}><Paperclip size={18} color={T.textMuted} /></button>
+        <button className="cn-icon-btn" title={uploadingFile ? "Uploading…" : "Attach file"} disabled={uploadingFile} onClick={() => fileInputRef.current?.click()}>
+          {uploadingFile ? <Loader2 size={18} color={green} className="cn-live-dot" /> : <Paperclip size={18} color={T.textMuted} />}
+        </button>
         <button className="cn-icon-btn" title="Location" onClick={() => setLocationPickerOpen((v) => !v)}><MapPin size={18} color={locationPickerOpen ? green : T.textMuted} /></button>
         <button className="cn-icon-btn" title="Schedule message" onClick={() => setScheduleOpen((v) => !v)}><Clock size={18} color={scheduleOpen ? green : T.textMuted} /></button>
         <input ref={fileInputRef} type="file" hidden onChange={handleFile} />
@@ -5620,7 +5706,13 @@ export default function App() {
 
   return (
     <Frame>
-      <div className="cn-shell">
+      {connState.status === "offline" && (
+        <div className="cn-offline-banner">
+          <WifiOff size={14} />
+          <span>You're offline — messages will queue locally and send automatically when reconnected.</span>
+        </div>
+      )}
+      <div className="cn-shell" style={connState.status === "offline" ? { height: "calc(100dvh - 30px)" } : undefined}>
         <aside className={`cn-sidebar${isHome ? "" : " cn-hide-mobile"}`}>
           <HomeScreen
             T={T} dark={dark} setDark={setDark} unreadAlerts={unreadAlerts} presence={presence} me={me}
