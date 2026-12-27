@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import QRCode from "qrcode";
 import jsQR from "jsqr";
-import { api } from "./api.js";
+import { api, getServerOrigin, setServerOrigin } from "./api.js";
 import { connectSocket, getSocket, disconnectSocket, subscribeConnectionState, forceReconnectSocket } from "./socket.js";
 import { subscribeCollection, setLastSeq } from "./realtimeDb.js";
 import { enqueue, flushQueue, getQueue } from "./v8/offlineQueue.js";
@@ -403,6 +403,14 @@ function LoginScreen({ T, onLoggedIn }) {
   const [busy, setBusy] = useState(false);
   const [country, setCountry] = useState({ flag: "🇮🇳", name: "India", dial: "+91" });
   const [countryOpen, setCountryOpen] = useState(false);
+  const isHostedStatic = window.location.hostname.endsWith("github.io");
+  const [serverOpen, setServerOpen] = useState(() => isHostedStatic && !getServerOrigin());
+  const [serverUrl, setServerUrl] = useState(() => getServerOrigin());
+
+  const saveServer = (val) => {
+    setServerUrl(val);
+    setServerOrigin(val);
+  };
 
   // Backend phone auth (routes/auth.js) currently only accepts 10-digit India numbers —
   // see contactsService.js's normalizePhone for the same convention used app-wide. The
@@ -500,6 +508,29 @@ function LoginScreen({ T, onLoggedIn }) {
         </>
       )}
       {error && <p style={{ color: "#E0708A", fontSize: 12, marginTop: 10 }}>{error}</p>}
+
+      <div style={{ marginTop: 22, paddingTop: 14, borderTop: `1px solid ${T.border}` }}>
+        {!serverOpen ? (
+          <button onClick={() => setServerOpen(true)} style={{ fontSize: 11.5, color: T.textMuted, fontWeight: 600 }}>
+            {serverUrl ? `Server: ${serverUrl}` : "Connect to remote real-time server"}
+          </button>
+        ) : (
+          <div>
+            <p style={{ margin: "0 0 6px", fontSize: 11.5, fontWeight: 700, color: T.text }}>Real-Time Backend Server URL</p>
+            <input
+              value={serverUrl}
+              onChange={(e) => saveServer(e.target.value)}
+              placeholder="https://your-chatnova-server.onrender.com"
+              style={{ width: "100%", border: `1px solid ${T.border}`, borderRadius: 10, padding: "9px 11px", fontSize: 12, background: T.bg, color: T.text }}
+            />
+            <p style={{ margin: "5px 0 0", fontSize: 10.5, color: T.textFaint }}>
+              {isHostedStatic
+                ? "GitHub Pages hosts the live UI. Enter your Render, Railway, or Codespaces backend URL to enable live login & chat."
+                : "Leave blank when using the same server that hosts this app."}
+            </p>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

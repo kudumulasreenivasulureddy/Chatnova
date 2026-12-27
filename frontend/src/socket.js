@@ -1,5 +1,5 @@
 import { io } from "socket.io-client";
-import { getDeviceId, getDeviceName, refreshAccessToken } from "./api.js";
+import { getDeviceId, getDeviceName, getServerOrigin, refreshAccessToken } from "./api.js";
 
 let socket = null;
 let pingTimer = null;
@@ -83,7 +83,8 @@ export function connectSocket() {
 
   updateConnState({ status: navigator.onLine ? "connecting" : "offline" });
 
-  socket = io("/", {
+  const socketUrl = getServerOrigin() || "/";
+  socket = io(socketUrl, {
     path: "/socket.io",
     transports: ["websocket", "polling"],
     reconnection: true,

@@ -1,4 +1,16 @@
-const BASE = "/api";
+export function getServerOrigin() {
+  const saved = (localStorage.getItem("pc_server_url") || "").trim().replace(/\/+$/, "");
+  if (saved) return saved;
+  const envBase = (import.meta.env?.VITE_API_BASE || "").trim().replace(/\/+$/, "");
+  return envBase;
+}
+export function setServerOrigin(url) {
+  const clean = String(url || "").trim().replace(/\/+$/, "");
+  if (clean) localStorage.setItem("pc_server_url", clean);
+  else localStorage.removeItem("pc_server_url");
+}
+const getBase = () => `${getServerOrigin()}/api`;
+const BASE = getBase();
 
 export function getDeviceId() {
   let id = localStorage.getItem("pc_device_id");
@@ -29,7 +41,7 @@ export async function refreshAccessToken() {
   const refreshToken = localStorage.getItem("pc_refresh_token");
   if (!refreshToken) throw new Error("No refresh token");
 
-  refreshPromise = fetch(`${BASE}/auth/refresh`, {
+  refreshPromise = fetch(`${getBase()}/auth/refresh`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ refreshToken }),
@@ -47,7 +59,7 @@ export async function refreshAccessToken() {
 }
 
 async function request(path, opts = {}, isRetry = false) {
-  const res = await fetch(`${BASE}${path}`, {
+  const res = await fetch(`${getBase()}${path}`, {
     ...opts,
     headers: { "Content-Type": "application/json", ...authHeaders(), ...(opts.headers || {}) },
   });
@@ -213,13 +225,13 @@ export const api = {
     const token = localStorage.getItem("pc_access_token") || "";
     const qs = new URLSearchParams({ token });
     if (collections.length) qs.set("collections", collections.join(","));
-    return `${BASE}/realtime/db/stream?${qs.toString()}`;
+    return `${getBase()}/realtime/db/stream?${qs.toString()}`;
   },
 
   async uploadFile(file, isRetry = false) {
     const form = new FormData();
     form.append("file", file);
-    const res = await fetch(`${BASE}/upload`, { method: "POST", headers: { ...authHeaders() }, body: form });
+    const res = await fetch(`${getBase()}/upload`, { method: "POST", headers: { ...authHeaders() }, body: form });
     const data = await res.json().catch(() => ({}));
     if (res.status === 401 && data.code === "TOKEN_EXPIRED" && !isRetry) {
       await refreshAccessToken();

@@ -11,7 +11,7 @@ ReactDOM.createRoot(document.getElementById("root")).render(
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", async () => {
     try {
-      const reg = await navigator.serviceWorker.register("/sw.js");
+      const reg = await navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`);
       // Always ask for the newest sw.js on load, so a stuck old worker gets replaced
       // automatically instead of requiring a manual "Unregister" in DevTools.
       reg.update().catch(() => {});

@@ -2,6 +2,7 @@
 
 [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/kudumulasreenivasulureddy/Chatnova?quickstart=1)
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/kudumulasreenivasulureddy/Chatnova)
+[![Live GitHub Pages](https://img.shields.io/badge/Live%20Website-GitHub%20Pages-2ea44f?logo=github)](https://kudumulasreenivasulureddy.github.io/Chatnova/)
 
 > **Run live in GitHub:** GitHub Pages only hosts static sites and cannot run WebSockets or databases. To run the **full live Chatnova real-time server + SQLite WAL database** right from GitHub:
 > 1. Click **Open in GitHub Codespaces** above (auto-builds & starts port `4000` with a public HTTPS link you can open on your phone too).
