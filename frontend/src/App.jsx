@@ -2152,6 +2152,7 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [uploadingFile, setUploadingFile] = useState(false);
   const [lightboxImage, setLightboxImage] = useState(null);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const scrollRef = useRef(null);
   const fileInputRef = useRef(null);
   const typingTimeout = useRef(null);
@@ -2428,6 +2429,7 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
         setPollOpen(false);
         setLocationPickerOpen(false);
         setLightboxImage(null);
+        setMoreMenuOpen(false);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -2550,6 +2552,7 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
 
   return (
     <div
+      className="cn-chat-screen"
       style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card, position: "relative" }}
       onDragOver={(e) => { e.preventDefault(); if (!isDraggingFile) setIsDraggingFile(true); }}
       onDragLeave={(e) => { if (e.currentTarget === e.target || !e.currentTarget.contains(e.relatedTarget)) setIsDraggingFile(false); }}
@@ -2590,19 +2593,41 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
             {connState.status === "offline" ? "Offline" : "Syncing"}
           </button>
         )}
-        <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
-          <button className="cn-icon-btn" title="Search in chat" onClick={() => { setChatSearchOpen((v) => !v); setChatSearchQuery(""); }}><Search size={17} color={chatSearchOpen ? green : T.textMuted} /></button>
+        <div style={{ display: "flex", alignItems: "center", gap: 2, position: "relative" }}>
+          <button className="cn-icon-btn" title="Search in chat" onClick={() => { setChatSearchOpen((v) => !v); setChatSearchQuery(""); setMoreMenuOpen(false); }}><Search size={17} color={chatSearchOpen ? green : T.textMuted} /></button>
           <button className="cn-icon-btn" title="Voice call" onClick={() => onStartCall(chat, "voice")}><Phone size={18} color={T.textMuted} /></button>
           <button className="cn-icon-btn" title="Video call" onClick={() => onStartCall(chat, "video")}><VideoIcon size={18} color={T.textMuted} /></button>
-          <button className="cn-icon-btn" title="AI tools" onClick={() => setAiPanelOpen((v) => !v)}><Sparkles size={18} color={aiPanelOpen ? violet : T.textMuted} /></button>
-          <button className="cn-icon-btn" title="Security & disappearing" onClick={() => setSecurityMenuOpen((v) => !v)}><ShieldCheck size={18} color={securityMenuOpen ? violet : T.textMuted} /></button>
-          <button className="cn-icon-btn" title="Export chat as CSV" onClick={() => api.exportChatCsv(chat.id).catch((e) => onNotify?.({ title: "Export failed", body: e.message, tone: "error" }))}><Download size={17} color={T.textMuted} /></button>
-          <button className="cn-icon-btn" title="Wallpaper" onClick={() => setWallpaperPickerOpen((v) => !v)}><ImageIcon size={17} color={wallpaperPickerOpen ? violet : T.textMuted} /></button>
-          {chat.type === "group" && (
-            <button className="cn-icon-btn" title="Group invite link" onClick={() => setInvitePanelOpen((v) => !v)}><Link2 size={17} color={invitePanelOpen ? violet : T.textMuted} /></button>
-          )}
+          <button className="cn-icon-btn" title="More options" onClick={() => setMoreMenuOpen((v) => !v)} style={{ fontSize: 18, fontWeight: 700, color: moreMenuOpen ? green : T.textMuted }}>⋮</button>
         </div>
       </div>
+
+      {moreMenuOpen && (
+        <>
+          <div onClick={() => setMoreMenuOpen(false)} style={{ position: "fixed", inset: 0, zIndex: 28 }} />
+          <div className="cn-popover-menu" style={{ background: T.card, border: `1px solid ${T.border}`, color: T.text }}>
+            <button className="cn-popover-item" onClick={() => { setAiPanelOpen((v) => !v); setMoreMenuOpen(false); }}>
+              <Sparkles size={16} color={violet} /> AI Tools &amp; Summary
+            </button>
+            <button className="cn-popover-item" onClick={() => { setSecurityMenuOpen((v) => !v); setMoreMenuOpen(false); }}>
+              <ShieldCheck size={16} color={green} /> Security &amp; Disappearing
+            </button>
+            <button className="cn-popover-item" onClick={() => { setWallpaperPickerOpen((v) => !v); setMoreMenuOpen(false); }}>
+              <ImageIcon size={16} color="#0284C7" /> Chat Wallpaper
+            </button>
+            {chat.type === "group" && (
+              <button className="cn-popover-item" onClick={() => { setInvitePanelOpen((v) => !v); setMoreMenuOpen(false); }}>
+                <Link2 size={16} color="#D97706" /> Group Invite Link
+              </button>
+            )}
+            <button className="cn-popover-item" onClick={() => {
+              setMoreMenuOpen(false);
+              api.exportChatCsv(chat.id).catch((e) => onNotify?.({ title: "Export failed", body: e.message, tone: "error" }));
+            }}>
+              <Download size={16} color={T.textMuted} /> Export Chat (CSV)
+            </button>
+          </div>
+        </>
+      )}
 
       {chatSearchOpen && (
         <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 14px", background: T.card, borderBottom: `1px solid ${T.border}` }}>

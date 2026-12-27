@@ -332,7 +332,43 @@ textarea:focus {
   z-index: 6;
 }
 
-/* Reply quote bar inside message bubble */
+/* Dropdown menu popover */
+.cn-popover-menu {
+  position: absolute;
+  top: 52px;
+  right: 12px;
+  min-width: 210px;
+  border-radius: 14px;
+  padding: 6px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+  z-index: 30;
+  animation: cn-fade-in 0.12s ease-out;
+}
+.cn-popover-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+}
+.cn-popover-item:hover {
+  background: rgba(128, 144, 155, 0.12);
+}
+
+/* Keep non-chat sub-screens crisp & readable on wide desktop monitors */
+@media (min-width: 1080px) {
+  .cn-main > div:not(.cn-welcome):not(.cn-chat-screen) {
+    max-width: 820px;
+    width: 100%;
+    margin: 0 auto;
+    border-left: 1px solid var(--cn-border, #e4e8ec);
+    border-right: 1px solid var(--cn-border, #e4e8ec);
+  }
+}
 .cn-reply-quote {
   border-left: 3px solid var(--cn-accent);
   background: rgba(0, 168, 132, 0.09);
