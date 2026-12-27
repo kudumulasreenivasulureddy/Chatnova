@@ -6,6 +6,7 @@
     "start": "node backend/server.js",
     "dev:backend": "npm run dev --prefix backend",
     "dev:frontend": "npm run dev --prefix frontend",
-    "check": "node --check backend/server.js && node --check backend/db.js && node --check backend/db/databaseEngine.js && node --check backend/db/postgresAdapter.js && node --check backend/realtime/realtimeServer.js && node --check backend/routes/realtimeApi.js && node --check backend/routes/chats.js && node --check backend/routes/auth.js && node --check backend/routes/devices.js && node --check backend/routes/status.js && node --check backend/routes/users.js && node --check backend/routes/contacts.js"
+    "check": "node --check backend/server.js && node --check backend/db.js && node --check backend/db/databaseEngine.js && node --check backend/db/postgresAdapter.js && node --check backend/realtime/realtimeServer.js && node --check backend/realtime/requestMetrics.js && node --check backend/middleware/compression.js && node --check backend/routes/realtimeApi.js && node --check backend/routes/chats.js && node --check backend/routes/auth.js && node --check backend/routes/devices.js && node --check backend/routes/status.js && node --check backend/routes/users.js && node --check backend/routes/contacts.js",
+    "verify": "node backend/scripts/verify.mjs"
   }
 }

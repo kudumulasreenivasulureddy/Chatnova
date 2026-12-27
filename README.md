@@ -9,6 +9,13 @@
 > 2. Or click **Deploy to Render** above for a permanent 24/7 public URL (uses `render.yaml`, health check at `/api/health`).
 > 3. GitHub Actions automatically verifies the build and live API smoke test on every push (`Actions` tab).
 
+## Production Architecture & Latest Upgrades
+- **Dedicated Realtime Server (`backend/realtime/realtimeServer.js`):** Authenticated Socket.IO with heartbeat, `connectionStateRecovery`, authorized chat rooms & WebRTC signaling, live presence + `lastSeen`, typing TTL, reconnect catch-up (`sync:missed`), remote device kick (`security:session-revoked`), and optional Redis adapter scaling (`REDIS_URL`).
+- **ACID SQLite WAL + CDC Database (`backend/db/databaseEngine.js`):** Built-in Node 24 `node:sqlite` engine with WAL mode, indexed `rt_records` + append-only `rt_change_log`, atomic online snapshots (`VACUUM INTO`), periodic WAL checkpoints, automatic `db.json` migration, and optional PostgreSQL `LISTEN/NOTIFY` bridge (`DATABASE_URL` + `docker-compose.yml`).
+- **Real-Time APIs (`backend/routes/realtimeApi.js`):** `/api/ping`, `/api/health`, `/api/realtime/status`, `/api/realtime/metrics` (with HTTP request latency/error counters), `/api/realtime/openapi.json`, `/api/realtime/db/stats`, `/api/realtime/db/changes`, live SSE `/api/realtime/db/stream`, indexed collection queries, batch delta sync, snapshots, WAL checkpoints, and formula-injection-safe **CSV/JSON exports**.
+- **Responsive Desktop Split-Pane + Mobile UI:** Modern emerald-teal design system (`Inter`, light/dark modes, dot-grid chat wallpaper), centered Login card with wake-up banner, reply-to quotes, in-chat search, drag-and-drop uploads, full-screen image lightbox, bouncing typing dots, clickable auto-links, unread tab title counter, audio chime toggle, live DB/QR modal, `AppErrorBoundary`, zero-dep gzip compression, and code-split Vite chunks.
+- **Self-Check:** Run `npm run check && npm run verify` anytime to verify backend syntax, SQLite WAL, login, metrics, OpenAPI, `replyTo`, and CSV exports.
+
 ## V7 — AI Personal Assistant & Killer Features (complete)
 
 ### The core rule, made structural not just a convention

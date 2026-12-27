@@ -1885,7 +1885,7 @@ function CreateGroupScreen({ T, onBack, onCreated }) {
 }
 
 /* ---------------- Message bubble ---------------- */
-function MessageBubble({ T, m, mine, meId, senderName, onReply, onCopy, onEdit, onDelete, onReact, onStar, onPin, onForward, onStopLive }) {
+function MessageBubble({ T, m, mine, meId, senderName, onOpenImage, onReply, onCopy, onEdit, onDelete, onReact, onStar, onPin, onForward, onStopLive }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(m.text);
@@ -1895,8 +1895,17 @@ function MessageBubble({ T, m, mine, meId, senderName, onReply, onCopy, onEdit, 
   const reactionList = Object.values(m.reactions || {});
 
   const renderContent = () => {
-    if (m.kind === "image") return <img src={m.fileUrl} alt="" style={{ maxWidth: 200, borderRadius: 10, display: "block" }} />;
-    if (m.kind === "video") return <video src={m.fileUrl} controls style={{ maxWidth: 200, borderRadius: 10, display: "block" }} />;
+    if (m.kind === "image") return (
+      <img
+        src={m.fileUrl}
+        alt={m.text || "Shared image"}
+        onClick={(e) => {
+          if (onOpenImage) { e.stopPropagation(); onOpenImage({ url: m.fileUrl, name: m.text || "image" }); }
+        }}
+        style={{ maxWidth: 260, maxHeight: 280, objectFit: "cover", borderRadius: 10, display: "block", cursor: "zoom-in" }}
+      />
+    );
+    if (m.kind === "video") return <video src={m.fileUrl} controls style={{ maxWidth: 260, maxHeight: 280, borderRadius: 10, display: "block" }} />;
     if (m.kind === "sticker") return <span style={{ fontSize: 46, lineHeight: 1, display: "block" }}>{m.text}</span>;
     if (m.kind === "poll" && m.poll) return <PollCard T={T} chatId={m.chatId} msgId={m.id} poll={m.poll} meId={meId} />;
     if (m.kind === "voice") return <audio src={m.fileUrl} controls style={{ height: 34 }} />;
@@ -2109,6 +2118,7 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
   const [chatSearchQuery, setChatSearchQuery] = useState("");
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [uploadingFile, setUploadingFile] = useState(false);
+  const [lightboxImage, setLightboxImage] = useState(null);
   const scrollRef = useRef(null);
   const fileInputRef = useRef(null);
   const typingTimeout = useRef(null);
@@ -2363,6 +2373,7 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
         setStickerOpen(false);
         setPollOpen(false);
         setLocationPickerOpen(false);
+        setLightboxImage(null);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -2610,7 +2621,7 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
                     </span>
                   </div>
                 )}
-                <MessageBubble T={T} m={m} mine={m.from === me.id} meId={me.id} senderName={senderName} onReply={setReplyTo} onCopy={copyMessageText} onEdit={editMsg} onDelete={deleteMsg} onReact={reactMsg} onStar={starMsg} onPin={pinMsg} onForward={setForwardingId} onStopLive={stopLive} />
+                <MessageBubble T={T} m={m} mine={m.from === me.id} meId={me.id} senderName={senderName} onOpenImage={setLightboxImage} onReply={setReplyTo} onCopy={copyMessageText} onEdit={editMsg} onDelete={deleteMsg} onReact={reactMsg} onStar={starMsg} onPin={pinMsg} onForward={setForwardingId} onStopLive={stopLive} />
               </React.Fragment>
             );
           })
@@ -2742,6 +2753,48 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
       </div>
 
       {forwardingId && <ForwardPicker T={T} onClose={() => setForwardingId(null)} onConfirm={doForward} />}
+      {lightboxImage && (
+        <div
+          onClick={() => setLightboxImage(null)}
+          style={{
+            position: "fixed", inset: 0, zIndex: 140, background: "rgba(0,0,0,0.9)",
+            display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: 20,
+          }}
+        >
+          <div onClick={(e) => e.stopPropagation()} style={{ position: "absolute", top: 14, right: 16, display: "flex", gap: 8 }}>
+            <a
+              href={lightboxImage.url}
+              download={lightboxImage.name || "chatnova-image"}
+              style={{
+                width: 38, height: 38, borderRadius: "50%", background: "rgba(255,255,255,0.16)",
+                display: "flex", alignItems: "center", justifyContent: "center", color: "#fff",
+              }}
+              title="Download image"
+            >
+              <Download size={18} />
+            </a>
+            <button
+              onClick={() => setLightboxImage(null)}
+              style={{
+                width: 38, height: 38, borderRadius: "50%", background: "rgba(255,255,255,0.16)",
+                display: "flex", alignItems: "center", justifyContent: "center", color: "#fff",
+              }}
+              title="Close (Esc)"
+            >
+              <X size={20} />
+            </button>
+          </div>
+          <img
+            src={lightboxImage.url}
+            alt={lightboxImage.name || "Preview"}
+            onClick={(e) => e.stopPropagation()}
+            style={{ maxWidth: "94vw", maxHeight: "86vh", objectFit: "contain", borderRadius: 12, boxShadow: "0 16px 48px rgba(0,0,0,0.5)" }}
+          />
+          {lightboxImage.name && (
+            <p style={{ color: "rgba(255,255,255,0.75)", fontSize: 12.5, marginTop: 12 }}>{lightboxImage.name}</p>
+          )}
+        </div>
+      )}
     </div>
   );
 }
