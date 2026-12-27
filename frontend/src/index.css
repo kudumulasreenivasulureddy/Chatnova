@@ -1,0 +1,27 @@
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; }
+body {
+  font-family: Inter, system-ui, -apple-system, sans-serif;
+  background: #DDD8D0;
+}
+button { font-family: inherit; cursor: pointer; border: none; background: none; }
+input { font-family: inherit; }
+::-webkit-scrollbar { width: 0; height: 0; }
+
+@keyframes cn-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.92); }
+}
+
+@keyframes cn-slide-down {
+  from { opacity: 0; transform: translate(-50%, -12px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+.cn-live-dot {
+  animation: cn-pulse 2s ease-in-out infinite;
+}
+
+.cn-toast {
+  animation: cn-slide-down 0.2s ease-out;
+}

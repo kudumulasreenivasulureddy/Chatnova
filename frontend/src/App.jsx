@@ -1,0 +1,5542 @@
+import React, { useState, useEffect, useRef, useCallback } from "react";
+import {
+  Search, Send, Sparkles, ChevronLeft, Lock, Bot, Moon, Sun, Users, Plus,
+  Paperclip, Smile, Mic, Check, CheckCheck, Image as ImageIcon, FileText,
+  Video as VideoIcon, X, Edit2, Trash2, Heart, Square, LogOut, Bell, BellOff,
+  MicOff, VideoOff, PhoneOff, MonitorUp, Phone, Smartphone, Cloud, Clock,
+  Laptop, ShieldCheck, EyeOff, Sliders, UserX, AlertTriangle, ShieldAlert, KeyRound, History,
+  Layers, Megaphone, Briefcase, CalendarDays, BadgeCheck, ShoppingBag, BarChart2, Eye,
+  MessageSquare, Store, Star, ThumbsUp, ChevronRight, Building2,
+  Wallet, QrCode, ScanLine, ArrowUpRight, ArrowDownLeft, RotateCcw, Receipt,
+  CheckCircle2, XCircle, Loader2, Filter, IndianRupee, Users2, RefreshCw,
+  ListTodo, StickyNote, ShieldQuestion, Activity, Gauge, FileSearch, Plane,
+  PartyPopper, Tag, BookOpen, Trash, ToggleLeft, ToggleRight, Info,
+  MapPin, Forward, Pin, Link2, Sticker, BarChart3, Wifi, WifiOff, Copy,
+} from "lucide-react";
+import QRCode from "qrcode";
+import jsQR from "jsqr";
+import { api } from "./api.js";
+import { connectSocket, getSocket, disconnectSocket, subscribeConnectionState, forceReconnectSocket } from "./socket.js";
+import { subscribeCollection, setLastSeq } from "./realtimeDb.js";
+import { enqueue, flushQueue, getQueue } from "./v8/offlineQueue.js";
+import { CallManager } from "./webrtc.js";
+import { FILTERS, BACKGROUNDS, FACE_FILTERS } from "./videoEffects.js";
+import { getOrCreateKeypair, encryptForChat, decryptFromChat, isSecretChatSupported } from "./crypto.js";
+
+/* ---------------- Theme ---------------- */
+const themes = {
+  light: {
+    bg: "#EEF1F4", card: "#FFFFFF", border: "#E9E9E9", text: "#111B21",
+    textMuted: "#667781", textFaint: "#8696A0", bubbleMe: "#DCE4EA", bubbleThem: "#FFFFFF",
+    navBg: "#FFFFFF", appBg: "#DDD8D0",
+  },
+  dark: {
+    bg: "#0B141A", card: "#111B21", border: "#222E35", text: "#E9EDEF",
+    textMuted: "#8696A0", textFaint: "#667781", bubbleMe: "#005C4B", bubbleThem: "#202C33",
+    navBg: "#111B21", appBg: "#080F13",
+  },
+};
+const green = "#263743"; // primary accent (kept the name "green" internally so every existing usage site below updates automatically)
+const brandGradient = "linear-gradient(135deg, #263743 0%, #3E5769 100%)"; // #263743 as the base app color, lightened toward the highlight for depth
+const violet = "#7C6FE0";
+const EMOJIS = ["😂", "❤️", "🔥", "👍", "🎉", "😍", "😮", "🙏", "🥳", "😴", "💯", "🤝", "😅", "🤔", "👏", "😢"];
+const STICKERS = ["🎉", "😂", "❤️", "👍", "🔥", "🥳", "😍", "🙌", "😎", "🤝", "🎂", "☕", "🌸", "🐶", "🐱", "⚽"];
+
+// Row of status circles: "My status" first (tap to view mine, or to add if none yet),
+// then everyone else with an active (non-expired) status. A gradient ring means unviewed;
+// a plain gray ring means already viewed — same convention as WhatsApp.
+function StatusRow({ T, me, onOpenStatus }) {
+  const [mine, setMine] = useState([]);
+  const [others, setOthers] = useState([]);
+
+  const refresh = useCallback(() => {
+    api.myStatuses().then(setMine).catch(() => {});
+    api.listStatuses().then(setOthers).catch(() => {});
+  }, []);
+  useEffect(() => {
+    refresh();
+    const t = setInterval(refresh, 30000);
+    const socket = getSocket();
+    const onStatus = () => refresh();
+    socket?.on("status:new", onStatus);
+    socket?.on("status:delete", onStatus);
+    return () => {
+      clearInterval(t);
+      socket?.off("status:new", onStatus);
+      socket?.off("status:delete", onStatus);
+    };
+  }, [refresh]);
+
+  const ringStyle = (unviewed) => ({
+    width: 54, height: 54, borderRadius: "50%", padding: 2,
+    background: unviewed ? brandGradient : T.border,
+    display: "flex", alignItems: "center", justifyContent: "center",
+  });
+
+  return (
+    <div style={{ display: "flex", gap: 14, padding: "10px 16px 4px", overflowX: "auto" }}>
+      <button onClick={() => onOpenStatus(mine.length ? { type: "mine" } : { type: "compose" })} style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 4, flexShrink: 0 }}>
+        <div style={{ position: "relative" }}>
+          <div style={ringStyle(mine.length > 0)}>
+            <div style={{ width: "100%", height: "100%", borderRadius: "50%", overflow: "hidden", background: T.card }}>
+              <Avatar name={me?.name || "Me"} size={50} color={me?.avatarColor} avatarUrl={me?.avatarUrl} />
+            </div>
+          </div>
+          <div style={{ position: "absolute", bottom: -2, right: -2, width: 18, height: 18, borderRadius: "50%", background: green, border: `2px solid ${T.card}`, display: "flex", alignItems: "center", justifyContent: "center" }}>
+            <Plus size={11} color="#fff" />
+          </div>
+        </div>
+        <span style={{ fontSize: 9.5, color: T.textMuted }}>My status</span>
+      </button>
+
+      {others.map((u) => (
+        <button key={u.userId} onClick={() => onOpenStatus({ type: "user", userId: u.userId })} style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 4, flexShrink: 0 }}>
+          <div style={ringStyle(!u.allViewed)}>
+            <div style={{ width: "100%", height: "100%", borderRadius: "50%", overflow: "hidden", background: T.card }}>
+              <Avatar name={u.name} size={50} color={u.avatarColor} avatarUrl={u.avatarUrl} />
+            </div>
+          </div>
+          <span style={{ fontSize: 9.5, color: T.textMuted, maxWidth: 54, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{u.name}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+
+function initials(name = "") {
+  return name.split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
+}
+function timeStr(ts) {
+  return new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+function formatLastSeen(ts) {
+  if (!ts) return "offline";
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return "last seen just now";
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `last seen ${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `last seen ${diffHr}h ago`;
+  return `last seen ${new Date(ts).toLocaleDateString([], { month: "short", day: "numeric" })}`;
+}
+
+function LiveStatusPill({ connState, myOnlineDevices, onClick, T }) {
+  const isLive = connState.status === "connected";
+  const isReconnecting = connState.status === "reconnecting" || connState.status === "connecting";
+  const color = isLive ? "#16A34A" : isReconnecting ? "#D97706" : "#DC2626";
+  const bg = isLive ? "rgba(22,163,74,.12)" : isReconnecting ? "rgba(217,119,6,.14)" : "rgba(220,38,38,.12)";
+  const label = isLive
+    ? `Live${connState.latencyMs != null ? ` · ${connState.latencyMs}ms` : ""}`
+    : isReconnecting ? "Syncing…" : "Offline";
+  return (
+    <button
+      onClick={onClick}
+      title="Real-time server & device connection status"
+      style={{
+        display: "inline-flex", alignItems: "center", gap: 5,
+        background: bg, color, borderRadius: 999, padding: "4px 9px",
+        fontSize: 10.5, fontWeight: 700, border: `1px solid ${color}33`,
+      }}
+    >
+      <span className={isLive ? "cn-live-dot" : ""} style={{ width: 6, height: 6, borderRadius: "50%", background: color, display: "inline-block" }} />
+      <span>{label}</span>
+      {myOnlineDevices > 1 && <span style={{ opacity: 0.85, color: T.textMuted }}>· {myOnlineDevices}d</span>}
+    </button>
+  );
+}
+
+function LiveStatusModal({ T, open, onClose, connState, onlineCount, myOnlineDevices, dbEvents = [] }) {
+  const [tab, setTab] = useState("server"); // 'server' | 'database'
+  const [statusData, setStatusData] = useState(null);
+  const [dbStats, setDbStats] = useState(null);
+  const [qrUrl, setQrUrl] = useState("");
+  const [copiedUrl, setCopiedUrl] = useState("");
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [backupMsg, setBackupMsg] = useState("");
+  const [queuedCount, setQueuedCount] = useState(() => getQueue().length);
+
+  const shareUrl = statusData?.lanUrls?.[0] || window.location.origin;
+
+  const refreshAll = useCallback(() => {
+    api.getRealtimeStatus().then(setStatusData).catch(() => {});
+    api.getDbStats().then(setDbStats).catch(() => {});
+    setQueuedCount(getQueue().length);
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    refreshAll();
+    const t = setInterval(refreshAll, 5000);
+    return () => clearInterval(t);
+  }, [open, refreshAll]);
+
+  useEffect(() => {
+    if (!open || !shareUrl) return;
+    QRCode.toDataURL(shareUrl, { width: 168, margin: 1 }).then(setQrUrl).catch(() => {});
+  }, [open, shareUrl]);
+
+  if (!open) return null;
+
+  const copy = async (u) => {
+    try { await navigator.clipboard.writeText(u); setCopiedUrl(u); setTimeout(() => setCopiedUrl(""), 1500); } catch {}
+  };
+
+  const runSnapshot = async () => {
+    setBackupBusy(true);
+    setBackupMsg("");
+    try {
+      const snap = await api.createDbBackup("ui");
+      setBackupMsg(`Saved ${snap.filename} (${Math.round((snap.sizeBytes || 0) / 1024)} KB)`);
+    } catch (e) {
+      setBackupMsg(e.message || "Backup failed");
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const runCheckpoint = async () => {
+    setBackupBusy(true);
+    setBackupMsg("");
+    try {
+      const ck = await api.checkpointDbWal("PASSIVE");
+      setBackupMsg(`WAL checkpointed (${ck.checkpointedFrames}/${ck.logFrames} frames)`);
+      refreshAll();
+    } catch (e) {
+      setBackupMsg(e.message || "Checkpoint failed");
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const fmtBytes = (b = 0) => (b < 1024 ? `${b} B` : b < 1048576 ? `${(b / 1024).toFixed(1)} KB` : `${(b / 1048576).toFixed(2)} MB`);
+  const isLive = connState.status === "connected";
+  const accent = isLive ? "#16A34A" : connState.status === "offline" ? "#DC2626" : "#D97706";
+
+  return (
+    <div onClick={onClose} style={{ position: "absolute", inset: 0, background: "rgba(0,0,0,.48)", zIndex: 90, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+      <div onClick={(e) => e.stopPropagation()} style={{ width: "100%", maxWidth: 410, maxHeight: "90vh", overflowY: "auto", background: T.card, borderRadius: 20, border: `1px solid ${T.border}`, padding: 18, boxShadow: "0 20px 50px rgba(0,0,0,.28)" }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            {isLive ? <Wifi size={18} color={accent} /> : <WifiOff size={18} color={accent} />}
+            <h3 style={{ margin: 0, fontSize: 15.5, color: T.text }}>Real-Time Server &amp; DB</h3>
+          </div>
+          <button onClick={onClose}><X size={18} color={T.textMuted} /></button>
+        </div>
+
+        <div style={{ display: "flex", gap: 6, marginBottom: 12 }}>
+          {[
+            { id: "server", label: "Server & Devices" },
+            { id: "database", label: `Database (${dbStats?.engine || "…"})` },
+          ].map((item) => (
+            <button key={item.id} onClick={() => setTab(item.id)} style={{
+              flex: 1, padding: "7px 10px", borderRadius: 10, fontSize: 12, fontWeight: 700,
+              background: tab === item.id ? brandGradient : T.bg,
+              color: tab === item.id ? "#fff" : T.textMuted,
+            }}>
+              {item.label}
+            </button>
+          ))}
+        </div>
+
+        {tab === "server" ? (
+          <>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 14 }}>
+              {[
+                { label: "Status", value: connState.status.toUpperCase(), color: accent },
+                { label: "Latency (RTT)", value: connState.latencyMs != null ? `${connState.latencyMs} ms` : "—", color: T.text },
+                { label: "Online users", value: String(statusData?.onlineUsersCount ?? onlineCount), color: T.text },
+                { label: "Your devices live", value: String(statusData?.myOnlineDevices ?? myOnlineDevices), color: T.text },
+                { label: "Transport", value: connState.transport || "auto", color: T.text },
+                { label: "Queued offline", value: String(queuedCount), color: queuedCount > 0 ? "#D97706" : T.text },
+              ].map((stat) => (
+                <div key={stat.label} style={{ background: T.bg, borderRadius: 12, padding: "9px 11px" }}>
+                  <p style={{ margin: 0, fontSize: 10.5, color: T.textMuted }}>{stat.label}</p>
+                  <p style={{ margin: "2px 0 0", fontSize: 13.5, fontWeight: 700, color: stat.color }}>{stat.value}</p>
+                </div>
+              ))}
+            </div>
+
+            <div style={{ background: T.bg, borderRadius: 14, padding: 12, textAlign: "center", marginBottom: 12 }}>
+              <p style={{ margin: "0 0 8px", fontSize: 12, fontWeight: 700, color: T.text }}>Connect another device live</p>
+              {qrUrl && <img src={qrUrl} alt="Connect device QR" style={{ width: 152, height: 152, borderRadius: 10, background: "#fff", padding: 4 }} />}
+              <p style={{ margin: "8px 0 6px", fontSize: 11, color: T.textMuted }}>Open on your phone (same Wi-Fi) or another browser tab:</p>
+              {(statusData?.lanUrls?.length ? statusData.lanUrls : [window.location.origin]).slice(0, 3).map((u) => (
+                <button key={u} onClick={() => copy(u)} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", background: T.card, border: `1px solid ${T.border}`, borderRadius: 9, padding: "7px 10px", marginTop: 5, fontSize: 11.5, color: T.text }}>
+                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{u}</span>
+                  {copiedUrl === u ? <Check size={13} color="#16A34A" /> : <Copy size={13} color={T.textMuted} />}
+                </button>
+              ))}
+            </div>
+          </>
+        ) : (
+          <>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 12 }}>
+              {[
+                { label: "DB Engine", value: dbStats?.engine || "—", color: "#16A34A" },
+                { label: "Journal Mode", value: String(dbStats?.journalMode || "—").toUpperCase(), color: T.text },
+                { label: "CDC Sequence #", value: String(dbStats?.latestSeq ?? 0), color: violet },
+                { label: "CDC Events", value: String(dbStats?.totalEvents ?? 0), color: T.text },
+                { label: "DB Size", value: fmtBytes(dbStats?.fileSizeBytes), color: T.text },
+                { label: "WAL Size", value: fmtBytes(dbStats?.walSizeBytes), color: T.text },
+              ].map((stat) => (
+                <div key={stat.label} style={{ background: T.bg, borderRadius: 12, padding: "9px 11px" }}>
+                  <p style={{ margin: 0, fontSize: 10.5, color: T.textMuted }}>{stat.label}</p>
+                  <p style={{ margin: "2px 0 0", fontSize: 13, fontWeight: 700, color: stat.color }}>{stat.value}</p>
+                </div>
+              ))}
+            </div>
+
+            <div style={{ background: T.bg, borderRadius: 12, padding: 10, marginBottom: 10 }}>
+              <p style={{ margin: "0 0 6px", fontSize: 11, fontWeight: 700, color: T.textMuted }}>Indexed Collections</p>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6 }}>
+                {["users", "chats", "messages", "statuses", "notifications", "tasks", "notes", "events", "calls"].map((col) => (
+                  <div key={col} style={{ background: T.card, borderRadius: 8, padding: "5px 7px", fontSize: 11, display: "flex", justifyContent: "space-between", color: T.text }}>
+                    <span style={{ color: T.textMuted }}>{col}</span>
+                    <strong>{dbStats?.counts?.[col] ?? 0}</strong>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div style={{ background: T.bg, borderRadius: 12, padding: 10, marginBottom: 10 }}>
+              <p style={{ margin: "0 0 6px", fontSize: 11, fontWeight: 700, color: T.textMuted }}>Live CDC Feed (last {dbEvents.length})</p>
+              {dbEvents.length === 0 ? (
+                <p style={{ margin: 0, fontSize: 11, color: T.textFaint }}>Waiting for live database writes…</p>
+              ) : (
+                <div style={{ maxHeight: 110, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4 }}>
+                  {dbEvents.slice().reverse().map((ev, i) => (
+                    <div key={`${ev.seq}-${i}`} style={{ fontSize: 10.5, fontFamily: "monospace", background: T.card, padding: "4px 7px", borderRadius: 6, color: T.text, display: "flex", justifyContent: "space-between", gap: 6 }}>
+                      <span>#{ev.seq} {ev.op.toUpperCase()} {ev.collection}</span>
+                      <span style={{ color: T.textFaint }}>{new Date(ev.createdAt).toLocaleTimeString()}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div style={{ display: "flex", gap: 6, marginBottom: 8 }}>
+              <button onClick={runSnapshot} disabled={backupBusy} style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 6, background: T.bg, border: `1px solid ${T.border}`, color: T.text, borderRadius: 11, padding: 9, fontSize: 11.5, fontWeight: 700 }}>
+                <Cloud size={13} /> {backupBusy ? "Working…" : "Snapshot Backup"}
+              </button>
+              <button onClick={runCheckpoint} disabled={backupBusy} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, background: T.bg, border: `1px solid ${T.border}`, color: T.text, borderRadius: 11, padding: "9px 11px", fontSize: 11.5, fontWeight: 700 }}>
+                <RefreshCw size={13} /> Flush WAL
+              </button>
+            </div>
+            {backupMsg && <p style={{ margin: "0 0 10px", fontSize: 11, color: "#16A34A", textAlign: "center" }}>{backupMsg}</p>}
+          </>
+        )}
+
+        <div style={{ display: "flex", gap: 8 }}>
+          <button onClick={() => { forceReconnectSocket(); refreshAll(); }} style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 6, background: brandGradient, color: "#fff", borderRadius: 12, padding: 10, fontSize: 12.5, fontWeight: 700 }}>
+            <RefreshCw size={14} /> Reconnect &amp; Sync
+          </button>
+          <button onClick={onClose} style={{ background: T.bg, color: T.text, borderRadius: 12, padding: "10px 14px", fontSize: 12.5, fontWeight: 600 }}>Close</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ToastStack({ toasts, onDismiss }) {
+  if (!toasts.length) return null;
+  return (
+    <div style={{ position: "fixed", top: 14, left: "50%", transform: "translateX(-50%)", zIndex: 120, display: "flex", flexDirection: "column", gap: 8, width: "min(92vw, 380px)", pointerEvents: "none" }}>
+      {toasts.map((t) => {
+        const bg = t.tone === "error" ? "#DC2626" : t.tone === "warn" ? "#B45309" : t.tone === "success" ? "#15803D" : "#1E293B";
+        return (
+          <div key={t.id} className="cn-toast" onClick={() => { t.onClick?.(); onDismiss(t.id); }} style={{ pointerEvents: "auto", background: bg, color: "#fff", borderRadius: 12, padding: "10px 13px", boxShadow: "0 10px 28px rgba(0,0,0,.25)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, cursor: t.onClick ? "pointer" : "default" }}>
+            <div style={{ minWidth: 0 }}>
+              {t.title && <p style={{ margin: 0, fontSize: 12, fontWeight: 700 }}>{t.title}</p>}
+              <p style={{ margin: t.title ? "2px 0 0" : 0, fontSize: 11.5, opacity: 0.94, overflow: "hidden", textOverflow: "ellipsis" }}>{t.body}</p>
+            </div>
+            <button onClick={(e) => { e.stopPropagation(); onDismiss(t.id); }} style={{ color: "#fff", opacity: 0.85, flexShrink: 0 }}><X size={14} /></button>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+// Splits message text on "@Word" tokens (letters/numbers/spaces stop at the next @ or
+// punctuation-free boundary) and renders each as a highlighted span. Purely visual —
+// the actual mentions[] array (who gets highlighted as "mentioned") is computed server-side.
+function renderTextWithMentions(text = "", T) {
+  const parts = text.split(/(@[A-Za-z][A-Za-z0-9 ]{0,30}?)(?=[.,!?\n]|$| @)/g);
+  return parts.map((part, i) =>
+    part.startsWith("@") ? (
+      <span key={i} style={{ fontWeight: 700, color: violet }}>{part}</span>
+    ) : (
+      <React.Fragment key={i}>{part}</React.Fragment>
+    )
+  );
+}
+
+function Avatar({ name, size = 40, online, color = "#7C6FE0", avatarUrl }) {
+  return (
+    <div style={{ position: "relative", flexShrink: 0 }}>
+      {avatarUrl ? (
+        <img src={avatarUrl} alt={name} style={{ width: size, height: size, borderRadius: "50%", objectFit: "cover", display: "block" }} />
+      ) : (
+        <div style={{
+          width: size, height: size, borderRadius: "50%", background: color, color: "#fff",
+          display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: size * 0.38,
+        }}>
+          {initials(name)}
+        </div>
+      )}
+      {online !== undefined && (
+        <span style={{
+          position: "absolute", bottom: 0, right: 0, width: size * 0.28, height: size * 0.28,
+          borderRadius: "50%", background: online ? green : "#ccc", border: "2px solid #fff",
+        }} />
+      )}
+    </div>
+  );
+}
+
+/* ---------------- Login ---------------- */
+function LoginScreen({ T, onLoggedIn }) {
+  const [step, setStep] = useState("phone");
+  const [phone, setPhone] = useState("");
+  const [code, setCode] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [country, setCountry] = useState({ flag: "🇮🇳", name: "India", dial: "+91" });
+  const [countryOpen, setCountryOpen] = useState(false);
+
+  // Backend phone auth (routes/auth.js) currently only accepts 10-digit India numbers —
+  // see contactsService.js's normalizePhone for the same convention used app-wide. The
+  // picker below is shown for every country (to visually match WhatsApp's real flow),
+  // but only India is wired end-to-end right now; other countries show a note instead
+  // of silently accepting a number the backend can't actually verify.
+  const COUNTRIES = [
+    { flag: "🇮🇳", name: "India", dial: "+91" },
+    { flag: "🇺🇸", name: "United States", dial: "+1" },
+    { flag: "🇬🇧", name: "United Kingdom", dial: "+44" },
+    { flag: "🇦🇺", name: "Australia", dial: "+61" },
+    { flag: "🇦🇪", name: "UAE", dial: "+971" },
+    { flag: "🇸🇬", name: "Singapore", dial: "+65" },
+  ];
+
+  const sendOtp = async () => {
+    setError(""); setBusy(true);
+    try { await api.sendOtp(phone); setStep("otp"); }
+    catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  };
+  const verify = async () => {
+    setError(""); setBusy(true);
+    try {
+      const { accessToken, refreshToken, user } = await api.verifyOtp(phone, code);
+      localStorage.setItem("pc_access_token", accessToken);
+      localStorage.setItem("pc_refresh_token", refreshToken);
+      onLoggedIn(user);
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", justifyContent: "center", padding: "0 28px", background: T.card }}>
+      <h1 style={{ fontSize: 23, fontWeight: 700, marginTop: 16, marginBottom: 6, color: T.text, letterSpacing: -0.3 }}>
+        {step === "phone" ? "Verify your phone number" : "Enter the code"}
+      </h1>
+      <p style={{ fontSize: 13, color: T.textMuted, marginTop: 0, lineHeight: 1.5 }}>
+        {step === "phone"
+          ? "Chatnova will send an SMS to verify your number. Demo OTP is always 1234 — check the backend terminal."
+          : `We sent a code to ${country.dial} ${phone}`}
+      </p>
+      {step === "phone" ? (
+        <>
+          <div style={{ position: "relative", marginTop: 22 }}>
+            <button onClick={() => setCountryOpen((v) => !v)} style={{
+              display: "flex", alignItems: "center", gap: 8, width: "100%", border: `1px solid ${T.border}`,
+              borderRadius: 14, padding: "12px 14px", marginBottom: 8, background: T.bg,
+            }}>
+              <span style={{ fontSize: 18 }}>{country.flag}</span>
+              <span style={{ flex: 1, textAlign: "left", fontSize: 13.5, fontWeight: 600, color: T.text }}>{country.name}</span>
+              <span style={{ fontSize: 13.5, fontWeight: 600, color: T.textMuted }}>{country.dial}</span>
+              <ChevronRight size={14} color={T.textMuted} style={{ transform: countryOpen ? "rotate(90deg)" : "rotate(0deg)", transition: "transform .15s" }} />
+            </button>
+            {countryOpen && (
+              <div style={{ position: "absolute", top: "100%", left: 0, right: 0, zIndex: 10, background: T.card, border: `1px solid ${T.border}`, borderRadius: 14, boxShadow: "0 8px 24px rgba(0,0,0,.12)", overflow: "hidden" }}>
+                {COUNTRIES.map((c) => (
+                  <button key={c.dial} onClick={() => { setCountry(c); setCountryOpen(false); }} style={{
+                    display: "flex", alignItems: "center", gap: 10, width: "100%", padding: "11px 14px",
+                    background: country.dial === c.dial ? T.bg : "transparent",
+                  }}>
+                    <span style={{ fontSize: 17 }}>{c.flag}</span>
+                    <span style={{ flex: 1, textAlign: "left", fontSize: 13, color: T.text }}>{c.name}</span>
+                    <span style={{ fontSize: 12.5, color: T.textMuted }}>{c.dial}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div style={{ display: "flex", alignItems: "center", gap: 8, border: `1px solid ${T.border}`, borderRadius: 14, padding: "12px 14px" }}>
+            <span style={{ fontWeight: 600, color: T.textMuted, fontSize: 15 }}>{country.dial}</span>
+            <div style={{ width: 1, height: 18, background: T.border }} />
+            <input value={phone} onChange={(e) => setPhone(e.target.value.replace(/\D/g, "").slice(0, 10))}
+              placeholder="98765 43210" style={{ border: "none", outline: "none", flex: 1, fontSize: 15, fontWeight: 600, background: "transparent", color: T.text }} />
+          </div>
+          {country.dial !== "+91" && (
+            <p style={{ fontSize: 11, color: "#E0708A", marginTop: 8, lineHeight: 1.4 }}>
+              This demo build only verifies India (+91) numbers end-to-end right now — pick India above to continue.
+            </p>
+          )}
+          <button onClick={sendOtp} disabled={phone.length < 10 || busy || country.dial !== "+91"}
+            style={{ marginTop: 18, background: (phone.length < 10 || country.dial !== "+91") ? T.border : brandGradient, color: "#fff", borderRadius: 14, padding: 14, fontWeight: 700, fontSize: 14 }}>
+            {busy ? "Sending…" : "Next"}
+          </button>
+        </>
+      ) : (
+        <>
+          <input value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 4))} placeholder="1234"
+            style={{ marginTop: 20, textAlign: "center", fontSize: 22, letterSpacing: 8, border: `1.5px solid ${T.border}`, borderRadius: 14, padding: 14, background: "transparent", color: T.text }} />
+          <button onClick={verify} disabled={code.length < 4 || busy}
+            style={{ marginTop: 14, background: brandGradient, color: "#fff", borderRadius: 14, padding: 14, fontWeight: 700, fontSize: 14 }}>
+            {busy ? "Verifying…" : "Verify"}
+          </button>
+        </>
+      )}
+      {error && <p style={{ color: "#E0708A", fontSize: 12, marginTop: 10 }}>{error}</p>}
+    </div>
+  );
+}
+
+/* ---------------- App Lock (PIN + optional WebAuthn/passkey) ---------------- */
+function AppLockScreen({ T, onUnlock }) {
+  const [pin, setPin] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [hasPasskey, setHasPasskey] = useState(false);
+
+  useEffect(() => {
+    api.webauthnCredentials().then((creds) => setHasPasskey(creds.length > 0)).catch(() => setHasPasskey(false));
+  }, []);
+
+  const submitPin = async () => {
+    setError(""); setBusy(true);
+    try {
+      const result = await api.appLockVerify(pin);
+      if (result.valid) onUnlock();
+      else { setError("Incorrect PIN"); setPin(""); }
+    } catch (e) {
+      setError(e.message); setPin("");
+    } finally { setBusy(false); }
+  };
+
+  // Real WebAuthn — navigator.credentials.get() triggers the OS's actual biometric
+  // prompt (Face ID / Touch ID / Windows Hello / fingerprint), NOT a fake UI. Requires
+  // @simplewebauthn/browser on the frontend — see ENCRYPTION.md / package.json TODO.
+  const tryPasskey = async () => {
+    setError(""); setBusy(true);
+    try {
+      const options = await api.webauthnAuthStart();
+      const { startAuthentication } = await import("@simplewebauthn/browser");
+      const response = await startAuthentication(options);
+      await api.webauthnAuthFinish(response);
+      onUnlock();
+    } catch (e) {
+      setError("Biometric unlock unavailable — use your PIN. (" + e.message + ")");
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", height: "100%", background: T.card, padding: 28 }}>
+      <div style={{ width: 60, height: 60, borderRadius: "50%", background: brandGradient, display: "flex", alignItems: "center", justifyContent: "center", marginBottom: 18 }}>
+        <Lock size={26} color="#fff" />
+      </div>
+      <p style={{ fontSize: 15, fontWeight: 700, color: T.text, marginBottom: 4 }}>Chatnova is locked</p>
+      <p style={{ fontSize: 11.5, color: T.textMuted, marginBottom: 24 }}>Enter your PIN to continue</p>
+
+      <input
+        type="password" inputMode="numeric" value={pin} maxLength={8}
+        onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))}
+        onKeyDown={(e) => e.key === "Enter" && submitPin()}
+        autoFocus
+        style={{ width: 160, textAlign: "center", fontSize: 24, letterSpacing: 10, border: `1.5px solid ${T.border}`, borderRadius: 14, padding: 14, background: T.bg, color: T.text }}
+      />
+      {error && <p style={{ color: "#E0708A", fontSize: 11.5, marginTop: 10 }}>{error}</p>}
+
+      <button onClick={submitPin} disabled={pin.length < 4 || busy}
+        style={{ marginTop: 18, width: 200, background: pin.length < 4 ? T.border : brandGradient, color: "#fff", borderRadius: 14, padding: 13, fontWeight: 700, fontSize: 13.5 }}>
+        {busy ? "Checking…" : "Unlock"}
+      </button>
+
+      {hasPasskey && (
+        <button onClick={tryPasskey} disabled={busy} style={{ marginTop: 12, fontSize: 12.5, fontWeight: 700, color: violet }}>
+          Use passkey / biometric instead
+        </button>
+      )}
+    </div>
+  );
+}
+
+/* ---------------- Contacts (save name + phone; only matched ones show as chattable) ---------------- */
+function ContactsScreen({ T, onBack, onOpenChat }) {
+  const [data, setData] = useState({ onApp: [], notOnApp: [] });
+  const [loading, setLoading] = useState(true);
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const refresh = () => api.listContacts().then(setData).finally(() => setLoading(false));
+  useEffect(() => { refresh(); }, []);
+
+  const save = async () => {
+    setError("");
+    if (!name.trim()) { setError("Enter a name"); return; }
+    if (phone.length !== 10) { setError("Enter a valid 10-digit phone number"); return; }
+    setBusy(true);
+    try { await api.addContact(name.trim(), phone); setName(""); setPhone(""); await refresh(); }
+    catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  };
+
+  const remove = async (contactId) => { await api.deleteContact(contactId); refresh(); };
+
+  const startChat = async (contactId) => {
+    try { const { chatId } = await api.startContactChat(contactId); const chat = await api.getChat(chatId); onOpenChat(chat); }
+    catch (e) { setError(e.message); }
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
+        <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text }}>Contacts</p>
+      </div>
+
+      <div style={{ padding: 14, borderBottom: `1px solid ${T.border}` }}>
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name"
+          style={{ width: "100%", border: `1px solid ${T.border}`, borderRadius: 12, padding: 10, fontSize: 14, background: T.bg, color: T.text, marginBottom: 8 }} />
+        <div style={{ display: "flex", alignItems: "center", gap: 8, border: `1px solid ${T.border}`, borderRadius: 12, padding: "10px 12px" }}>
+          <span style={{ fontWeight: 600, color: T.textMuted }}>+91</span>
+          <input value={phone} onChange={(e) => setPhone(e.target.value.replace(/\D/g, "").slice(0, 10))} placeholder="98765 43210"
+            style={{ border: "none", outline: "none", flex: 1, fontSize: 14, background: "transparent", color: T.text }} />
+        </div>
+        {error && <p style={{ color: "#E0708A", fontSize: 12, marginTop: 8 }}>{error}</p>}
+        <button onClick={save} disabled={busy} style={{ marginTop: 10, width: "100%", background: brandGradient, color: "#fff", borderRadius: 12, padding: 11, fontWeight: 700, fontSize: 13 }}>
+          {busy ? "Saving…" : "Save contact"}
+        </button>
+      </div>
+
+      <div style={{ flex: 1, overflowY: "auto" }}>
+        {loading ? (
+          <p style={{ textAlign: "center", marginTop: 40, color: T.textFaint, fontSize: 13 }}>Loading…</p>
+        ) : (
+          <>
+            {data.onApp.length > 0 && (
+              <>
+                <p style={{ margin: 0, padding: "10px 14px 4px", fontSize: 11, fontWeight: 700, color: T.textFaint, textTransform: "uppercase" }}>On Chatnova</p>
+                {data.onApp.map((c) => (
+                  <div key={c.contactId} style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 14px" }}>
+                    <button onClick={() => startChat(c.contactId)} style={{ display: "flex", alignItems: "center", gap: 10, flex: 1, textAlign: "left" }}>
+                      <Avatar name={c.name} size={38} color={c.avatarColor} avatarUrl={c.avatarUrl} />
+                      <div>
+                        <p style={{ margin: 0, fontSize: 13.5, fontWeight: 600, color: T.text }}>{c.savedName}</p>
+                        <p style={{ margin: 0, fontSize: 11.5, color: T.textMuted }}>{c.status || "Tap to chat"}</p>
+                      </div>
+                    </button>
+                    <button onClick={() => remove(c.contactId)}><Trash2 size={15} color={T.textFaint} /></button>
+                  </div>
+                ))}
+              </>
+            )}
+            {data.notOnApp.length > 0 && (
+              <>
+                <p style={{ margin: 0, padding: "14px 14px 4px", fontSize: 11, fontWeight: 700, color: T.textFaint, textTransform: "uppercase" }}>Invite to Chatnova</p>
+                {data.notOnApp.map((c) => (
+                  <div key={c.contactId} style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 14px" }}>
+                    <Avatar name={c.savedName} size={38} />
+                    <div style={{ flex: 1 }}>
+                      <p style={{ margin: 0, fontSize: 13.5, fontWeight: 600, color: T.text }}>{c.savedName}</p>
+                      <p style={{ margin: 0, fontSize: 11.5, color: T.textMuted }}>+91 {c.phone}</p>
+                    </div>
+                    <button onClick={() => remove(c.contactId)}><Trash2 size={15} color={T.textFaint} /></button>
+                  </div>
+                ))}
+              </>
+            )}
+            {data.onApp.length === 0 && data.notOnApp.length === 0 && (
+              <p style={{ textAlign: "center", marginTop: 40, color: T.textFaint, fontSize: 13 }}>No contacts saved yet</p>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Status/Stories: compose ---------------- */
+const STATUS_COLORS = ["#6C5CE7", "#FF5E8A", "#D85A30", "#1D9E75", "#D4537E", "#BA7517"];
+
+function StatusComposerScreen({ T, onBack, onPosted }) {
+  const [text, setText] = useState("");
+  const [bgColor, setBgColor] = useState(STATUS_COLORS[0]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const fileInputRef = useRef(null);
+
+  const postText = async () => {
+    if (!text.trim()) return;
+    setBusy(true); setError("");
+    try { await api.postStatus("text", { text: text.trim(), bgColor }); onPosted(); }
+    catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  };
+
+  const postMedia = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setBusy(true); setError("");
+    try {
+      const { fileUrl } = await api.uploadFile(file);
+      const kind = file.type.startsWith("video") ? "video" : "photo";
+      await api.postStatus(kind, { fileUrl });
+      onPosted();
+    } catch (err) { setError(err.message); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: bgColor }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px" }}>
+        <button onClick={onBack}><ChevronLeft size={22} color="#fff" /></button>
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: "#fff" }}>New status</p>
+      </div>
+
+      <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", padding: 24 }}>
+        <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="Type a status…" rows={4}
+          style={{ width: "100%", background: "transparent", border: "none", outline: "none", color: "#fff", fontSize: 22, fontWeight: 600, textAlign: "center", resize: "none" }} />
+      </div>
+
+      {error && <p style={{ textAlign: "center", color: "#fff", fontSize: 12, marginBottom: 8 }}>{error}</p>}
+
+      <div style={{ display: "flex", justifyContent: "center", gap: 10, padding: "10px 0" }}>
+        {STATUS_COLORS.map((c) => (
+          <button key={c} onClick={() => setBgColor(c)} style={{ width: 26, height: 26, borderRadius: "50%", background: c, border: bgColor === c ? "3px solid #fff" : "3px solid transparent" }} />
+        ))}
+      </div>
+
+      <div style={{ display: "flex", gap: 10, padding: 16 }}>
+        <button onClick={() => fileInputRef.current?.click()} disabled={busy} style={{ flex: 1, background: "rgba(255,255,255,.2)", color: "#fff", borderRadius: 12, padding: 13, fontWeight: 700, fontSize: 13, display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}>
+          <ImageIcon size={16} /> Photo/Video
+        </button>
+        <button onClick={postText} disabled={busy || !text.trim()} style={{ flex: 1, background: "#fff", color: bgColor, borderRadius: 12, padding: 13, fontWeight: 700, fontSize: 13 }}>
+          {busy ? "Posting…" : "Post status"}
+        </button>
+      </div>
+      <input ref={fileInputRef} type="file" accept="image/*,video/*" hidden onChange={postMedia} />
+    </div>
+  );
+}
+
+/* ---------------- Status/Stories: full-screen viewer ---------------- */
+function StatusViewerScreen({ T, userId, isMine, onBack, onDeleted }) {
+  const [items, setItems] = useState([]);
+  const [index, setIndex] = useState(0);
+  const [progress, setProgress] = useState(0);
+  const [viewers, setViewers] = useState(null);
+  const [meta, setMeta] = useState(null);
+
+  useEffect(() => {
+    const load = isMine ? api.myStatuses() : api.listStatuses().then((all) => {
+      const u = all.find((x) => x.userId === userId);
+      setMeta(u ? { name: u.name, avatarColor: u.avatarColor, avatarUrl: u.avatarUrl } : null);
+      return u ? u.statuses : [];
+    });
+    load.then(setItems);
+  }, [userId, isMine]);
+
+  const current = items[index];
+
+  useEffect(() => {
+    if (!current) return;
+    if (!isMine) api.viewStatus(current.id).catch(() => {});
+    setProgress(0);
+    const start = Date.now();
+    const DURATION = 5000;
+    const t = setInterval(() => {
+      const pct = Math.min(100, ((Date.now() - start) / DURATION) * 100);
+      setProgress(pct);
+      if (pct >= 100) {
+        clearInterval(t);
+        if (index < items.length - 1) setIndex((i) => i + 1);
+        else onBack();
+      }
+    }, 100);
+    return () => clearInterval(t);
+  }, [current?.id]);
+
+  const loadViewers = () => current && api.statusViewers(current.id).then(setViewers);
+
+  const remove = async () => {
+    await api.deleteStatus(current.id);
+    if (onDeleted) onDeleted();
+    if (items.length <= 1) onBack();
+    else setItems((p) => p.filter((x) => x.id !== current.id));
+  };
+
+  if (!current) {
+    return (
+      <div style={{ height: "100%", background: "#000", display: "flex", alignItems: "center", justifyContent: "center" }}>
+        <p style={{ color: "rgba(255,255,255,.6)", fontSize: 13 }}>No status to show</p>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ height: "100%", background: current.bgColor || "#000", position: "relative", display: "flex", flexDirection: "column" }}>
+      <div style={{ display: "flex", gap: 4, padding: "10px 10px 0" }}>
+        {items.map((it, i) => (
+          <div key={it.id} style={{ flex: 1, height: 3, borderRadius: 2, background: "rgba(255,255,255,.35)", overflow: "hidden" }}>
+            <div style={{ height: "100%", background: "#fff", width: `${i < index ? 100 : i === index ? progress : 0}%` }} />
+          </div>
+        ))}
+      </div>
+
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px" }}>
+        <button onClick={onBack}><ChevronLeft size={20} color="#fff" /></button>
+        <Avatar name={isMine ? "Me" : meta?.name} size={32} color={meta?.avatarColor} avatarUrl={meta?.avatarUrl} />
+        <span style={{ color: "#fff", fontSize: 12.5, fontWeight: 600 }}>{isMine ? "My status" : meta?.name}</span>
+        <span style={{ color: "rgba(255,255,255,.6)", fontSize: 11, marginLeft: "auto" }}>{timeStr(current.createdAt)}</span>
+        {isMine && <button onClick={remove}><Trash2 size={16} color="rgba(255,255,255,.8)" /></button>}
+      </div>
+
+      <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
+        {current.kind === "text" && <p style={{ color: "#fff", fontSize: 24, fontWeight: 600, textAlign: "center" }}>{current.text}</p>}
+        {current.kind === "photo" && <img src={current.fileUrl} alt="" style={{ maxWidth: "100%", maxHeight: "100%", borderRadius: 10 }} />}
+        {current.kind === "video" && <video src={current.fileUrl} autoPlay controls style={{ maxWidth: "100%", maxHeight: "100%", borderRadius: 10 }} />}
+      </div>
+
+      {/* Tap zones: left third = previous, right two-thirds = next */}
+      <div style={{ position: "absolute", inset: 0, display: "flex" }}>
+        <div style={{ flex: 1 }} onClick={() => index > 0 && setIndex((i) => i - 1)} />
+        <div style={{ flex: 2 }} onClick={() => (index < items.length - 1 ? setIndex((i) => i + 1) : onBack())} />
+      </div>
+
+      {isMine && (
+        <button onClick={loadViewers} style={{ position: "relative", zIndex: 1, alignSelf: "center", marginBottom: 16, color: "#fff", fontSize: 12, background: "rgba(255,255,255,.15)", borderRadius: 999, padding: "6px 16px" }}>
+          👁 {current.viewCount} viewed
+        </button>
+      )}
+
+      {viewers && (
+        <div style={{ position: "absolute", inset: 0, background: "rgba(0,0,0,.75)", display: "flex", flexDirection: "column", justifyContent: "flex-end" }}>
+          <div style={{ background: "#fff", borderRadius: "16px 16px 0 0", maxHeight: "60%", overflowY: "auto", padding: 16 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 10 }}>
+              <p style={{ margin: 0, fontWeight: 700, fontSize: 13 }}>Viewed by</p>
+              <button onClick={() => setViewers(null)}><X size={16} /></button>
+            </div>
+            {viewers.length === 0 ? <p style={{ fontSize: 12, color: "#888" }}>No views yet</p> : viewers.map((v) => (
+              <div key={v.userId} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 0" }}>
+                <Avatar name={v.name} size={34} color={v.avatarColor} avatarUrl={v.avatarUrl} />
+                <span style={{ fontSize: 13 }}>{v.name}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ---------------- Home ---------------- */
+function HomeScreen({ T, presence, connState, myOnlineDevices, onOpenLiveModal, onOpenChat, onOpenAI, onOpenProfile, onOpenCreateGroup, onOpenVoice, me,
+  onOpenCommunities, onOpenChannels, onOpenBusiness, onOpenEvents, onOpenNotifications, onOpenGlobalSearch, onOpenPayments,
+  onOpenAssistant, onOpenTasks, onOpenNotes, onOpenContacts, onOpenStatus }) {
+  const [chats, setChats] = useState([]);
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [menuFor, setMenuFor] = useState(null);
+  const [chatFilter, setChatFilter] = useState("all");
+  const [typingByChat, setTypingByChat] = useState({}); // chatId -> Set<userId>
+
+  const refresh = useCallback(() => { api.getChats().then(setChats).catch(() => {}).finally(() => setLoading(false)); }, []);
+  useEffect(() => { refresh(); }, [refresh]);
+
+  useEffect(() => {
+    const socket = connectSocket();
+    if (!socket) return;
+
+    const onNewMsg = (msg) => {
+      setChats((prev) => {
+        const idx = prev.findIndex((c) => c.id === msg.chatId);
+        if (idx === -1) { refresh(); return prev; }
+        const target = prev[idx];
+        const isDuplicate = target.lastMessage?.id === msg.id;
+        const updated = {
+          ...target,
+          lastMessage: msg,
+          unread: !isDuplicate && msg.from !== me?.id ? (target.unread || 0) + 1 : (target.unread || 0),
+        };
+        const rest = prev.filter((_, i) => i !== idx);
+        return [updated, ...rest];
+      });
+    };
+    const onMsgUpdate = (msg) => {
+      setChats((prev) => prev.map((c) => (c.id === msg.chatId && c.lastMessage?.id === msg.id ? { ...c, lastMessage: msg } : c)));
+    };
+    const onMsgDelete = ({ id, chatId }) => {
+      setChats((prev) => {
+        const hit = prev.find((c) => c.id === chatId && c.lastMessage?.id === id);
+        if (hit) refresh();
+        return prev;
+      });
+    };
+    const onChatNew = () => refresh();
+    const onChatUpdated = ({ chatId, wallpaper, pinnedMessageId }) => {
+      setChats((prev) => prev.map((c) => (c.id === chatId ? { ...c, ...(wallpaper !== undefined ? { wallpaper } : {}), ...(pinnedMessageId !== undefined ? { pinnedMessageId } : {}) } : c)));
+    };
+    const onChatPin = ({ chatId, pinnedMessageId }) => {
+      setChats((prev) => prev.map((c) => (c.id === chatId ? { ...c, pinnedMessageId } : c)));
+    };
+    const onTypingStart = ({ chatId, userId }) => {
+      if (userId === me?.id) return;
+      setTypingByChat((prev) => {
+        const next = new Set(prev[chatId] || []);
+        next.add(userId);
+        return { ...prev, [chatId]: next };
+      });
+    };
+    const onTypingStop = ({ chatId, userId }) => {
+      setTypingByChat((prev) => {
+        if (!prev[chatId]) return prev;
+        const next = new Set(prev[chatId]);
+        next.delete(userId);
+        return { ...prev, [chatId]: next };
+      });
+    };
+    const onUserUpdated = (u) => {
+      setChats((prev) => prev.map((c) => (c.otherUser?.id === u.id ? { ...c, otherUser: { ...c.otherUser, ...u } } : c)));
+    };
+    const onReconnect = () => refresh();
+
+    socket.on("message:new", onNewMsg);
+    socket.on("message:update", onMsgUpdate);
+    socket.on("message:delete", onMsgDelete);
+    socket.on("chat:new", onChatNew);
+    socket.on("chat:updated", onChatUpdated);
+    socket.on("chat:pin", onChatPin);
+    socket.on("typing:start", onTypingStart);
+    socket.on("typing:stop", onTypingStop);
+    socket.on("user:updated", onUserUpdated);
+    socket.on("group:memberJoined", onChatNew);
+    socket.on("connect", onReconnect);
+    return () => {
+      socket.off("message:new", onNewMsg);
+      socket.off("message:update", onMsgUpdate);
+      socket.off("message:delete", onMsgDelete);
+      socket.off("chat:new", onChatNew);
+      socket.off("chat:updated", onChatUpdated);
+      socket.off("chat:pin", onChatPin);
+      socket.off("typing:start", onTypingStart);
+      socket.off("typing:stop", onTypingStop);
+      socket.off("user:updated", onUserUpdated);
+      socket.off("group:memberJoined", onChatNew);
+      socket.off("connect", onReconnect);
+    };
+  }, [me?.id, refresh]);
+
+  const hideChat = async (chatId) => { await api.hideChat(chatId); setMenuFor(null); refresh(); };
+
+  useEffect(() => {
+    const q = query.trim();
+    if (!q) { setResults(null); return; }
+    const t = setTimeout(() => api.search(q).then(setResults), 250);
+    return () => clearTimeout(t);
+  }, [query]);
+
+  const list = results
+    ? results.map((r) => ({ id: r.chatId, type: r.type, label: r.label, lastMessage: r.matchedMsg }))
+    : chats
+        .map((c) => ({ ...c, label: c.type === "group" ? c.name : c.otherUser?.name }))
+        .filter((c) => chatFilter === "all" ? true : chatFilter === "unread" ? c.unread > 0 : c.type === "group")
+        .sort((a, b) => (b.lastMessage?.time || b.createdAt || 0) - (a.lastMessage?.time || a.createdAt || 0));
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+      <div style={{ padding: "12px 16px", borderBottom: `1px solid ${T.border}` }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+            <h1 style={{ fontSize: 21, fontWeight: 700, margin: 0, color: T.text }}>Chatnova</h1>
+            {connState && <LiveStatusPill T={T} connState={connState} myOnlineDevices={myOnlineDevices} onClick={onOpenLiveModal} />}
+          </div>
+          <div style={{ display: "flex", gap: 14, alignItems: "center" }}>
+            <button onClick={onOpenVoice}><Mic size={19} color={T.textMuted} /></button>
+            <button onClick={onOpenCreateGroup}><Plus size={19} color={T.textMuted} /></button>
+            <button onClick={onOpenProfile}><Avatar name={me?.name || "?"} size={30} color={me?.avatarColor} /></button>
+          </div>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10, background: T.bg, borderRadius: 20, padding: "8px 12px" }}>
+          <Search size={16} color={T.textMuted} />
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search chats"
+            style={{ border: "none", outline: "none", background: "transparent", flex: 1, fontSize: 13.5, color: T.text }} />
+        </div>
+      </div>
+
+      <button onClick={onOpenAI} style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 16px", borderBottom: `1px solid ${T.border}` }}>
+        <div style={{ width: 40, height: 40, borderRadius: "50%", background: violet, display: "flex", alignItems: "center", justifyContent: "center" }}>
+          <Bot size={18} color="#fff" />
+        </div>
+        <span style={{ fontWeight: 700, fontSize: 13.5, color: T.text }}>AI Assistant</span>
+      </button>
+
+      <div style={{ display: "flex", gap: 8, padding: "10px 16px", borderBottom: `1px solid ${T.border}`, overflowX: "auto" }}>
+        {[
+          { icon: Users, label: "Contacts", onClick: onOpenContacts, color: "#FF5E8A" },
+          { icon: Layers, label: "Communities", onClick: onOpenCommunities, color: "#7F77DD" },
+          { icon: Megaphone, label: "Channels", onClick: onOpenChannels, color: "#D85A30" },
+          { icon: Store, label: "Business", onClick: onOpenBusiness, color: "#1D9E75" },
+          { icon: CalendarDays, label: "Events", onClick: onOpenEvents, color: "#D4537E" },
+          { icon: Bell, label: "Alerts", onClick: onOpenNotifications, color: "#BA7517" },
+          { icon: Search, label: "Search all", onClick: onOpenGlobalSearch, color: "#378ADD" },
+          { icon: Wallet, label: "Payments", onClick: onOpenPayments, color: "#639922" },
+          { icon: Sparkles, label: "AI Assistant", onClick: onOpenAssistant, color: "#7F77DD" },
+          { icon: ListTodo, label: "Tasks", onClick: onOpenTasks, color: "#378ADD" },
+          { icon: StickyNote, label: "Notes", onClick: onOpenNotes, color: "#BA7517" },
+        ].map((it) => (
+          <button key={it.label} onClick={it.onClick} style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 4, flexShrink: 0 }}>
+            <div style={{ width: 40, height: 40, borderRadius: 12, background: `${it.color}22`, boxShadow: `0 0 12px 2px ${it.color}55`, display: "flex", alignItems: "center", justifyContent: "center" }}>
+              <it.icon size={18} color={it.color} />
+            </div>
+            <span style={{ fontSize: 9.5, color: T.textMuted, whiteSpace: "nowrap" }}>{it.label}</span>
+          </button>
+        ))}
+      </div>
+
+      {!results && <StatusRow T={T} me={me} onOpenStatus={onOpenStatus} />}
+
+      {!results && (
+        <div style={{ display: "flex", gap: 8, padding: "10px 16px 2px" }}>
+          {[
+            { id: "all", label: "All" },
+            { id: "unread", label: "Unread" },
+            { id: "groups", label: "Groups" },
+          ].map((f) => (
+            <button key={f.id} onClick={() => setChatFilter(f.id)} style={{
+              padding: "6px 14px", borderRadius: 999, fontSize: 12.5, fontWeight: 600,
+              background: chatFilter === f.id ? brandGradient : T.bg,
+              color: chatFilter === f.id ? "#fff" : T.textMuted,
+            }}>
+              {f.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div style={{ flex: 1, overflowY: "auto" }}>
+        {loading ? (
+          <p style={{ textAlign: "center", marginTop: 40, color: T.textFaint, fontSize: 13 }}>Loading…</p>
+        ) : list.length === 0 ? (
+          <p style={{ textAlign: "center", marginTop: 40, color: T.textFaint, fontSize: 13 }}>No chats found</p>
+        ) : (
+          list.map((c) => {
+            const online = c.type === "personal" && presence.has(c.otherUser?.id);
+            return (
+              <div key={c.id} style={{ position: "relative" }}>
+                <button onClick={() => onOpenChat(c)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 12, padding: "10px 16px", borderBottom: `1px solid ${T.border}`, textAlign: "left" }}>
+                  {c.type === "group" ? (
+                    <div style={{ width: 46, height: 46, borderRadius: "50%", background: "rgba(124,111,224,.15)", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                      <Users size={19} color={violet} />
+                    </div>
+                  ) : (
+                    <Avatar name={c.otherUser?.name || "?"} size={46} online={online} color={c.otherUser?.avatarColor} avatarUrl={c.otherUser?.avatarUrl} />
+                  )}
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <p style={{ margin: 0, fontWeight: 700, fontSize: 13.5, color: T.text }}>
+                      {c.label} {c.isSecret && <Lock size={10} color={violet} style={{ display: "inline", marginLeft: 3 }} />}
+                    </p>
+                    <p style={{ margin: 0, fontSize: 12, color: (typingByChat[c.id]?.size > 0) ? "#16A34A" : T.textMuted, fontWeight: (typingByChat[c.id]?.size > 0) ? 600 : 400, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                      {typingByChat[c.id]?.size > 0
+                        ? "typing…"
+                        : c.lastMessage?.kind && c.lastMessage.kind !== "text" ? `📎 ${c.lastMessage.kind}` : (c.lastMessage?.text || "No messages yet")}
+                    </p>
+                  </div>
+                  {c.unread > 0 && (
+                    <span style={{ background: brandGradient, color: "#fff", borderRadius: 999, fontSize: 10, fontWeight: 700, padding: "2px 7px" }}>{c.unread}</span>
+                  )}
+                </button>
+                <button onClick={(e) => { e.stopPropagation(); setMenuFor(menuFor === c.id ? null : c.id); }}
+                  style={{ position: "absolute", right: 6, top: 8, padding: 6 }}>
+                  <span style={{ fontSize: 16, color: T.textFaint }}>⋮</span>
+                </button>
+                {menuFor === c.id && (
+                  <div style={{ position: "absolute", right: 10, top: 30, background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, boxShadow: "0 4px 14px rgba(0,0,0,.15)", zIndex: 5 }}>
+                    <button onClick={() => hideChat(c.id)} style={{ display: "flex", alignItems: "center", gap: 6, padding: "9px 14px", fontSize: 12, color: T.text, whiteSpace: "nowrap" }}>
+                      <EyeOff size={13} /> Hide chat
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Profile ---------------- */
+function ProfileScreen({ T, dark, setDark, me, setMe, onBack, onLogout, onOpenDevices, onOpenBackup, onOpenPrivacyDashboard, onOpenAppLock, onOpenHiddenChats, onOpenPrivacyControls, onOpenBlocked }) {
+  const [name, setName] = useState(me?.name || "");
+  const [status, setStatus] = useState(me?.status || "");
+  const [username, setUsername] = useState(me?.username || "");
+  const [usernameStatus, setUsernameStatus] = useState(null); // null | 'checking' | 'available' | 'taken' | 'invalid'
+  const [saved, setSaved] = useState(false);
+  const [notifOn, setNotifOn] = useState(Notification?.permission === "granted");
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoError, setPhotoError] = useState("");
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState("");
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const photoInputRef = useRef(null);
+
+  useEffect(() => {
+    const uname = username.trim().toLowerCase();
+    if (!uname || uname === me?.username) { setUsernameStatus(null); return; }
+    if (!/^[a-z0-9_]{3,20}$/.test(uname)) { setUsernameStatus("invalid"); return; }
+    setUsernameStatus("checking");
+    const t = setTimeout(() => {
+      api.checkUsername(uname).then((r) => setUsernameStatus(r.available ? "available" : "taken")).catch(() => setUsernameStatus(null));
+    }, 400);
+    return () => clearTimeout(t);
+  }, [username]);
+
+  const save = async () => {
+    const updated = await api.updateMe({ name, status, username: username.trim().toLowerCase() });
+    setMe(updated);
+    setSaved(true);
+    setTimeout(() => setSaved(false), 1500);
+  };
+
+  const deleteAccount = async () => {
+    if (deleteConfirmText.trim().toUpperCase() !== "DELETE") return;
+    setDeleteBusy(true);
+    try { await api.deleteAccount(); onLogout(); }
+    finally { setDeleteBusy(false); }
+  };
+
+  const pickPhoto = () => photoInputRef.current?.click();
+
+  const onPhotoSelected = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = ""; // allow picking the same file again later
+    if (!file) return;
+    setPhotoError(""); setPhotoBusy(true);
+    try {
+      const { fileUrl } = await api.uploadFile(file);
+      const updated = await api.updateMe({ avatarUrl: fileUrl });
+      setMe(updated);
+    } catch (err) { setPhotoError(err.message); }
+    finally { setPhotoBusy(false); }
+  };
+
+  const toggleNotif = async () => {
+    if (!notifOn) {
+      const perm = await Notification.requestPermission();
+      setNotifOn(perm === "granted");
+    } else {
+      setNotifOn(false); // can't programmatically revoke; just stop sending them
+    }
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
+        <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text }}>Profile</p>
+      </div>
+      <div style={{ padding: 20 }}>
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 8, marginBottom: 20 }}>
+          <div style={{ position: "relative" }}>
+            <Avatar name={name || "?"} size={80} color={me?.avatarColor} avatarUrl={me?.avatarUrl} />
+            <button onClick={pickPhoto} disabled={photoBusy} style={{
+              position: "absolute", bottom: -2, right: -2, width: 28, height: 28, borderRadius: "50%",
+              background: brandGradient, display: "flex", alignItems: "center", justifyContent: "center", border: "2px solid #fff",
+            }}>
+              {photoBusy ? <Loader2 size={13} color="#fff" /> : <Edit2 size={13} color="#fff" />}
+            </button>
+          </div>
+          <input ref={photoInputRef} type="file" accept="image/*" onChange={onPhotoSelected} style={{ display: "none" }} />
+          {photoError && <p style={{ color: "#E0708A", fontSize: 11.5, margin: 0 }}>{photoError}</p>}
+        </div>
+        <label style={{ fontSize: 11, fontWeight: 700, color: T.textMuted }}>Name</label>
+        <input value={name} onChange={(e) => setName(e.target.value)}
+          style={{ width: "100%", marginTop: 4, marginBottom: 14, border: `1px solid ${T.border}`, borderRadius: 12, padding: 10, fontSize: 14, background: T.bg, color: T.text }} />
+        <label style={{ fontSize: 11, fontWeight: 700, color: T.textMuted }}>Username</label>
+        <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 4, marginBottom: 4, border: `1px solid ${T.border}`, borderRadius: 12, padding: 10, background: T.bg }}>
+          <span style={{ color: T.textMuted, fontSize: 14 }}>@</span>
+          <input value={username} onChange={(e) => setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ""))} placeholder="yourname"
+            style={{ flex: 1, border: "none", outline: "none", background: "transparent", fontSize: 14, color: T.text }} />
+        </div>
+        <p style={{ margin: "0 0 14px", fontSize: 11, color: usernameStatus === "available" ? green : usernameStatus === "taken" || usernameStatus === "invalid" ? "#E0708A" : T.textMuted }}>
+          {usernameStatus === "checking" && "Checking…"}
+          {usernameStatus === "available" && "Username available ✓"}
+          {usernameStatus === "taken" && "That username is already taken"}
+          {usernameStatus === "invalid" && "3-20 lowercase letters, numbers, or underscores"}
+          {!usernameStatus && "Optional — lets people find you by @username"}
+        </p>
+        <label style={{ fontSize: 11, fontWeight: 700, color: T.textMuted }}>Status</label>
+        <input value={status} onChange={(e) => setStatus(e.target.value)} placeholder="Hey there! I'm using Chatnova"
+          style={{ width: "100%", marginTop: 4, marginBottom: 18, border: `1px solid ${T.border}`, borderRadius: 12, padding: 10, fontSize: 14, background: T.bg, color: T.text }} />
+        <button onClick={save} disabled={usernameStatus === "taken" || usernameStatus === "invalid"}
+          style={{ width: "100%", background: (usernameStatus === "taken" || usernameStatus === "invalid") ? T.border : brandGradient, color: "#fff", borderRadius: 12, padding: 12, fontWeight: 700, fontSize: 13.5 }}>
+          {saved ? "Saved ✓" : "Save changes"}
+        </button>
+
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 26, padding: "12px 0", borderTop: `1px solid ${T.border}` }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            {dark ? <Moon size={17} color={T.textMuted} /> : <Sun size={17} color={T.textMuted} />}
+            <span style={{ fontSize: 13.5, color: T.text }}>Dark mode</span>
+          </div>
+          <button onClick={() => setDark((v) => !v)} style={{ width: 40, height: 22, borderRadius: 999, background: dark ? green : "#ccc", position: "relative" }}>
+            <span style={{ position: "absolute", top: 2, left: dark ? 20 : 2, width: 18, height: 18, borderRadius: "50%", background: "#fff", transition: "left .15s" }} />
+          </button>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px 0", borderTop: `1px solid ${T.border}` }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            {notifOn ? <Bell size={17} color={T.textMuted} /> : <BellOff size={17} color={T.textMuted} />}
+            <span style={{ fontSize: 13.5, color: T.text }}>Notifications</span>
+          </div>
+          <button onClick={toggleNotif} style={{ width: 40, height: 22, borderRadius: 999, background: notifOn ? green : "#ccc", position: "relative" }}>
+            <span style={{ position: "absolute", top: 2, left: notifOn ? 20 : 2, width: 18, height: 18, borderRadius: "50%", background: "#fff" }} />
+          </button>
+        </div>
+        <button onClick={onOpenDevices} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", padding: "12px 0", borderTop: `1px solid ${T.border}` }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <Laptop size={17} color={T.textMuted} />
+            <span style={{ fontSize: 13.5, color: T.text }}>Linked devices</span>
+          </div>
+          <ChevronLeft size={15} color={T.textFaint} style={{ transform: "rotate(180deg)" }} />
+        </button>
+        <button onClick={onOpenBackup} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", padding: "12px 0", borderTop: `1px solid ${T.border}` }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <Cloud size={17} color={T.textMuted} />
+            <span style={{ fontSize: 13.5, color: T.text }}>Chat backup</span>
+          </div>
+          <ChevronLeft size={15} color={T.textFaint} style={{ transform: "rotate(180deg)" }} />
+        </button>
+
+        <p style={{ fontSize: 11, fontWeight: 700, color: T.textMuted, marginTop: 20, marginBottom: 4 }}>PRIVACY & SECURITY</p>
+        <button onClick={onOpenPrivacyDashboard} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", padding: "12px 0", borderTop: `1px solid ${T.border}` }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <ShieldCheck size={17} color={T.textMuted} />
+            <span style={{ fontSize: 13.5, color: T.text }}>Privacy Dashboard</span>
+          </div>
+          <ChevronLeft size={15} color={T.textFaint} style={{ transform: "rotate(180deg)" }} />
+        </button>
+        <button onClick={onOpenAppLock} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", padding: "12px 0", borderTop: `1px solid ${T.border}` }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <Lock size={17} color={T.textMuted} />
+            <span style={{ fontSize: 13.5, color: T.text }}>App Lock</span>
+          </div>
+          <ChevronLeft size={15} color={T.textFaint} style={{ transform: "rotate(180deg)" }} />
+        </button>
+        <button onClick={onOpenHiddenChats} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", padding: "12px 0", borderTop: `1px solid ${T.border}` }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <EyeOff size={17} color={T.textMuted} />
+            <span style={{ fontSize: 13.5, color: T.text }}>Hidden chats</span>
+          </div>
+          <ChevronLeft size={15} color={T.textFaint} style={{ transform: "rotate(180deg)" }} />
+        </button>
+        <button onClick={onOpenPrivacyControls} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", padding: "12px 0", borderTop: `1px solid ${T.border}` }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <Sliders size={17} color={T.textMuted} />
+            <span style={{ fontSize: 13.5, color: T.text }}>Privacy controls</span>
+          </div>
+          <ChevronLeft size={15} color={T.textFaint} style={{ transform: "rotate(180deg)" }} />
+        </button>
+        <button onClick={onOpenBlocked} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", padding: "12px 0", borderTop: `1px solid ${T.border}`, borderBottom: `1px solid ${T.border}` }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <UserX size={17} color={T.textMuted} />
+            <span style={{ fontSize: 13.5, color: T.text }}>Blocked users</span>
+          </div>
+          <ChevronLeft size={15} color={T.textFaint} style={{ transform: "rotate(180deg)" }} />
+        </button>
+
+        <button onClick={onLogout} style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 24, color: "#E0708A", fontWeight: 700, fontSize: 13.5 }}>
+          <LogOut size={16} /> Log out
+        </button>
+
+        <button onClick={() => setDeleteOpen(true)} style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 16, paddingTop: 16, borderTop: `1px solid ${T.border}`, color: T.textFaint, fontWeight: 700, fontSize: 12.5 }}>
+          <Trash2 size={14} /> Delete my account
+        </button>
+      </div>
+
+      {deleteOpen && (
+        <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.5)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 50, padding: 20 }}>
+          <div style={{ background: T.card, borderRadius: 16, padding: 20, maxWidth: 320, width: "100%" }}>
+            <p style={{ margin: "0 0 8px", fontWeight: 700, fontSize: 15, color: T.text }}>Delete your account?</p>
+            <p style={{ margin: "0 0 14px", fontSize: 12.5, color: T.textMuted }}>
+              This permanently deletes your profile and login. It can't be undone. Your existing messages stay visible to the people you chatted with, but your account itself is gone.
+            </p>
+            <p style={{ margin: "0 0 6px", fontSize: 11.5, color: T.textMuted }}>Type <strong>DELETE</strong> to confirm:</p>
+            <input value={deleteConfirmText} onChange={(e) => setDeleteConfirmText(e.target.value)} placeholder="DELETE"
+              style={{ width: "100%", border: `1px solid ${T.border}`, borderRadius: 10, padding: 10, fontSize: 13, background: T.bg, color: T.text, marginBottom: 14 }} />
+            <div style={{ display: "flex", gap: 10 }}>
+              <button onClick={() => { setDeleteOpen(false); setDeleteConfirmText(""); }} style={{ flex: 1, padding: 11, borderRadius: 10, border: `1px solid ${T.border}`, color: T.text, fontWeight: 600, fontSize: 13 }}>Cancel</button>
+              <button onClick={deleteAccount} disabled={deleteConfirmText.trim().toUpperCase() !== "DELETE" || deleteBusy}
+                style={{ flex: 1, padding: 11, borderRadius: 10, background: deleteConfirmText.trim().toUpperCase() === "DELETE" ? "#E0708A" : T.border, color: "#fff", fontWeight: 700, fontSize: 13 }}>
+                {deleteBusy ? "Deleting…" : "Delete"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ---------------- Create Group ---------------- */
+/* ---------------- Privacy Dashboard (V4) ---------------- */
+function PrivacyDashboardScreen({ T, onBack }) {
+  const [data, setData] = useState(null);
+  useEffect(() => { api.getPrivacyDashboard().then(setData); }, []);
+
+  const Row = ({ label, value, warn }) => (
+    <div style={{ display: "flex", justifyContent: "space-between", padding: "9px 0", borderBottom: `1px solid ${T.border}` }}>
+      <span style={{ fontSize: 12.5, color: T.textMuted }}>{label}</span>
+      <span style={{ fontSize: 12.5, fontWeight: 700, color: warn ? "#E0708A" : T.text }}>{value}</span>
+    </div>
+  );
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
+        <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text }}>Privacy Dashboard</p>
+      </div>
+      {!data ? <p style={{ padding: 20, fontSize: 12.5, color: T.textFaint }}>Loading…</p> : (
+        <div style={{ padding: 16, overflowY: "auto" }}>
+          <p style={{ fontSize: 11, fontWeight: 700, color: T.textMuted, marginBottom: 4 }}>ACCOUNT SECURITY</p>
+          <Row label="App Lock" value={data.accountSecurity.appLockEnabled ? "On" : "Off"} warn={!data.accountSecurity.appLockEnabled} />
+          <Row label="Biometric / Passkey" value={data.accountSecurity.biometricRegistered ? "Registered" : "Not set up"} />
+          <Row label="Active devices" value={data.accountSecurity.activeDeviceCount} />
+
+          <p style={{ fontSize: 11, fontWeight: 700, color: T.textMuted, margin: "18px 0 4px" }}>RECENT LOGINS</p>
+          {data.loginHistory.length === 0 ? <p style={{ fontSize: 11.5, color: T.textFaint }}>No login history yet.</p> :
+            data.loginHistory.map((l) => (
+              <div key={l.id} style={{ display: "flex", justifyContent: "space-between", padding: "7px 0", borderBottom: `1px solid ${T.border}` }}>
+                <span style={{ fontSize: 12, color: T.text }}>{l.deviceName}{l.isNewDevice && <span style={{ color: "#D9A441", fontWeight: 700 }}> · new</span>}</span>
+                <span style={{ fontSize: 10.5, color: T.textFaint }}>{new Date(l.time).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}</span>
+              </div>
+            ))}
+
+          <p style={{ fontSize: 11, fontWeight: 700, color: T.textMuted, margin: "18px 0 4px" }}>OVERVIEW</p>
+          <Row label="Hidden chats" value={data.hiddenChatsCount} />
+          <Row label="Secret chats" value={data.secretChatsCount} />
+          <Row label="Chats with disappearing messages" value={data.disappearingDefaultsCount} />
+          <Row label="Blocked users" value={data.blockedUsers.length} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ---------------- App Lock setup (V4) ---------------- */
+function AppLockSetupScreen({ T, onBack }) {
+  const [status, setStatus] = useState({ enabled: false, autoLockMinutes: 1 });
+  const [pin, setPin] = useState("");
+  const [confirmPin, setConfirmPin] = useState("");
+  const [currentPin, setCurrentPin] = useState("");
+  const [error, setError] = useState("");
+  const [msg, setMsg] = useState("");
+  const [hasPasskey, setHasPasskey] = useState(false);
+
+  const refresh = () => {
+    api.appLockStatus().then(setStatus);
+    api.webauthnCredentials().then((c) => setHasPasskey(c.length > 0)).catch(() => {});
+  };
+  useEffect(refresh, []);
+
+  const enable = async () => {
+    setError("");
+    if (pin.length < 4) return setError("PIN must be at least 4 digits");
+    if (pin !== confirmPin) return setError("PINs don't match");
+    try { await api.appLockSet(pin); setPin(""); setConfirmPin(""); setMsg("App Lock enabled"); refresh(); }
+    catch (e) { setError(e.message); }
+  };
+  const disable = async () => {
+    setError("");
+    try { await api.appLockDisable(currentPin); setCurrentPin(""); setMsg("App Lock disabled"); refresh(); }
+    catch { setError("Incorrect PIN"); }
+  };
+  const changeAutoLock = async (minutes) => {
+    await api.appLockAutoLock(minutes);
+    refresh();
+  };
+  const registerPasskey = async () => {
+    setError("");
+    try {
+      const options = await api.webauthnRegisterStart();
+      const { startRegistration } = await import("@simplewebauthn/browser");
+      const response = await startRegistration(options);
+      await api.webauthnRegisterFinish(response, navigator.platform || "This device");
+      setMsg("Passkey registered"); refresh();
+    } catch (e) {
+      setError("Passkey setup failed — your device/browser may not support it, or the library isn't installed yet (npm install @simplewebauthn/browser). (" + e.message + ")");
+    }
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
+        <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text }}>App Lock</p>
+      </div>
+      <div style={{ padding: 18 }}>
+        <p style={{ fontSize: 12, color: T.textMuted, marginBottom: 16 }}>
+          {status.enabled ? "App Lock is ON — a PIN is required after inactivity or when Chatnova goes to background." : "Protect your chats with a PIN, required every time the app is backgrounded or left idle."}
+        </p>
+
+        {!status.enabled ? (
+          <>
+            <input type="password" inputMode="numeric" placeholder="New PIN (4-8 digits)" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))}
+              style={{ width: "100%", marginBottom: 10, border: `1px solid ${T.border}`, borderRadius: 12, padding: 11, fontSize: 14, background: T.bg, color: T.text }} />
+            <input type="password" inputMode="numeric" placeholder="Confirm PIN" value={confirmPin} onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, ""))}
+              style={{ width: "100%", marginBottom: 14, border: `1px solid ${T.border}`, borderRadius: 12, padding: 11, fontSize: 14, background: T.bg, color: T.text }} />
+            <button onClick={enable} style={{ width: "100%", background: brandGradient, color: "#fff", borderRadius: 12, padding: 12, fontWeight: 700, fontSize: 13.5 }}>Enable App Lock</button>
+          </>
+        ) : (
+          <>
+            <p style={{ fontSize: 11, fontWeight: 700, color: T.textMuted, marginBottom: 8 }}>AUTO-LOCK AFTER</p>
+            <div style={{ display: "flex", gap: 6, marginBottom: 18, flexWrap: "wrap" }}>
+              {[{ l: "Immediately", m: 0 }, { l: "1 min", m: 1 }, { l: "5 min", m: 5 }, { l: "30 min", m: 30 }].map((o) => (
+                <button key={o.m} onClick={() => changeAutoLock(o.m)}
+                  style={{ fontSize: 11, fontWeight: 700, padding: "6px 11px", borderRadius: 999, background: status.autoLockMinutes === o.m ? green : T.bg, color: status.autoLockMinutes === o.m ? "#fff" : T.text }}>
+                  {o.l}
+                </button>
+              ))}
+            </div>
+
+            <p style={{ fontSize: 11, fontWeight: 700, color: T.textMuted, marginBottom: 8 }}>BIOMETRIC / PASSKEY</p>
+            {hasPasskey ? (
+              <p style={{ fontSize: 12, color: green, marginBottom: 14 }}>✓ Passkey registered — you can unlock with Face/Touch ID or Windows Hello.</p>
+            ) : (
+              <button onClick={registerPasskey} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 14, color: violet, fontWeight: 700, fontSize: 12.5 }}>
+                <KeyRound size={15} /> Set up passkey / biometric unlock
+              </button>
+            )}
+
+            <p style={{ fontSize: 11, fontWeight: 700, color: T.textMuted, marginBottom: 8 }}>DISABLE APP LOCK</p>
+            <input type="password" inputMode="numeric" placeholder="Enter current PIN" value={currentPin} onChange={(e) => setCurrentPin(e.target.value.replace(/\D/g, ""))}
+              style={{ width: "100%", marginBottom: 10, border: `1px solid ${T.border}`, borderRadius: 12, padding: 11, fontSize: 14, background: T.bg, color: T.text }} />
+            <button onClick={disable} style={{ width: "100%", background: "#E0708A", color: "#fff", borderRadius: 12, padding: 12, fontWeight: 700, fontSize: 13.5 }}>Disable App Lock</button>
+          </>
+        )}
+        {error && <p style={{ color: "#E0708A", fontSize: 11.5, marginTop: 10 }}>{error}</p>}
+        {msg && <p style={{ color: green, fontSize: 11.5, marginTop: 10 }}>{msg}</p>}
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Hidden Chats (V4 — re-auth gated) ---------------- */
+function HiddenChatsScreen({ T, onBack, onOpenChat }) {
+  const [authed, setAuthed] = useState(false);
+  const [pin, setPin] = useState("");
+  const [error, setError] = useState("");
+  const [chats, setChats] = useState([]);
+  const [lockEnabled, setLockEnabled] = useState(true);
+
+  useEffect(() => {
+    api.appLockStatus().then((s) => { setLockEnabled(s.enabled); if (!s.enabled) { setAuthed(true); load(); } });
+  }, []);
+
+  const load = () => api.listHiddenChats().then(setChats);
+
+  const verify = async () => {
+    setError("");
+    const r = await api.appLockVerify(pin);
+    if (r.valid) { setAuthed(true); load(); } else { setError("Incorrect PIN"); setPin(""); }
+  };
+  const unhide = async (chatId) => { await api.unhideChat(chatId); load(); };
+
+  if (!authed) {
+    return (
+      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", height: "100%", background: T.card, padding: 24 }}>
+        <button onClick={onBack} style={{ position: "absolute", top: 16, left: 16 }}><ChevronLeft size={20} color={T.text} /></button>
+        <EyeOff size={30} color={violet} style={{ marginBottom: 10 }} />
+        <p style={{ fontSize: 13.5, fontWeight: 700, color: T.text, marginBottom: 4 }}>Enter your PIN to view hidden chats</p>
+        <input type="password" inputMode="numeric" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))}
+          onKeyDown={(e) => e.key === "Enter" && verify()}
+          style={{ marginTop: 14, width: 140, textAlign: "center", fontSize: 20, letterSpacing: 8, border: `1.5px solid ${T.border}`, borderRadius: 12, padding: 12, background: T.bg, color: T.text }} />
+        {error && <p style={{ color: "#E0708A", fontSize: 11.5, marginTop: 8 }}>{error}</p>}
+        <button onClick={verify} style={{ marginTop: 16, width: 160, background: brandGradient, color: "#fff", borderRadius: 12, padding: 11, fontWeight: 700, fontSize: 13 }}>Unlock</button>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
+        <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text }}>Hidden chats</p>
+      </div>
+      <div style={{ flex: 1, overflowY: "auto", padding: 10 }}>
+        {chats.length === 0 ? <p style={{ padding: 16, fontSize: 12.5, color: T.textFaint }}>No hidden chats. Long-press any chat on the Home screen to hide it.</p> :
+          chats.map((c) => (
+            <div key={c.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 8px" }}>
+              <Avatar name={c.type === "group" ? c.name : c.otherUser?.name} size={40} color={c.otherUser?.avatarColor} avatarUrl={c.otherUser?.avatarUrl} />
+              <button onClick={() => onOpenChat(c)} style={{ flex: 1, textAlign: "left" }}>
+                <p style={{ margin: 0, fontSize: 13, fontWeight: 700, color: T.text }}>{c.type === "group" ? c.name : c.otherUser?.name}</p>
+              </button>
+              <button onClick={() => unhide(c.id)} style={{ fontSize: 11, fontWeight: 700, color: green }}>Unhide</button>
+            </div>
+          ))}
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Privacy Controls (V4) ---------------- */
+function PrivacyControlsScreen({ T, onBack }) {
+  const [settings, setSettings] = useState(null);
+  useEffect(() => { api.getPrivacySettings().then(setSettings); }, []);
+
+  const update = async (field, value) => {
+    setSettings((s) => ({ ...s, [field]: value }));
+    await api.updatePrivacySettings({ [field]: value });
+  };
+
+  const FIELDS = [
+    { key: "lastSeen", label: "Last seen" },
+    { key: "onlineStatus", label: "Online status" },
+    { key: "profilePhoto", label: "Profile photo" },
+    { key: "about", label: "About" },
+    { key: "readReceipts", label: "Read receipts" },
+    { key: "typingIndicator", label: "Typing indicator" },
+    { key: "whoCanAddToGroups", label: "Who can add me to groups" },
+    { key: "whoCanCall", label: "Who can call me" },
+    { key: "whoCanMessage", label: "Who can message me" },
+  ];
+  const OPTIONS = ["everyone", "contacts", "nobody"];
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
+        <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text }}>Privacy controls</p>
+      </div>
+      {!settings ? <p style={{ padding: 20, fontSize: 12.5, color: T.textFaint }}>Loading…</p> : (
+        <div style={{ padding: 14, overflowY: "auto" }}>
+          {FIELDS.map((f) => (
+            <div key={f.key} style={{ padding: "11px 0", borderBottom: `1px solid ${T.border}` }}>
+              <p style={{ fontSize: 12.5, fontWeight: 600, color: T.text, marginBottom: 6 }}>{f.label}</p>
+              <div style={{ display: "flex", gap: 6 }}>
+                {OPTIONS.map((o) => (
+                  <button key={o} onClick={() => update(f.key, o)}
+                    style={{ fontSize: 10.5, fontWeight: 700, padding: "5px 10px", borderRadius: 999, textTransform: "capitalize", background: settings[f.key] === o ? green : T.bg, color: settings[f.key] === o ? "#fff" : T.textMuted }}>
+                    {o}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ---------------- Blocked Users (V4) ---------------- */
+function BlockedUsersScreen({ T, onBack }) {
+  const [blocked, setBlocked] = useState([]);
+  const refresh = () => api.listBlocked().then(setBlocked);
+  useEffect(refresh, []);
+  const unblock = async (userId) => { await api.unblockUser(userId); refresh(); };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
+        <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text }}>Blocked users</p>
+      </div>
+      <div style={{ flex: 1, overflowY: "auto", padding: 10 }}>
+        {blocked.length === 0 ? <p style={{ padding: 16, fontSize: 12.5, color: T.textFaint }}>No blocked users.</p> :
+          blocked.map((u) => (
+            <div key={u.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 8px" }}>
+              <Avatar name={u.name} size={40} color={u.avatarColor} avatarUrl={u.avatarUrl} />
+              <p style={{ flex: 1, margin: 0, fontSize: 13, fontWeight: 700, color: T.text }}>{u.name}</p>
+              <button onClick={() => unblock(u.id)} style={{ fontSize: 11, fontWeight: 700, color: green }}>Unblock</button>
+            </div>
+          ))}
+      </div>
+    </div>
+  );
+}
+
+function CreateGroupScreen({ T, onBack, onCreated }) {
+  const [users, setUsers] = useState([]);
+  const [selected, setSelected] = useState([]);
+  const [name, setName] = useState("");
+  const [isSecret, setIsSecret] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [joinOpen, setJoinOpen] = useState(false);
+  const [joinCode, setJoinCode] = useState("");
+  const [joinError, setJoinError] = useState("");
+  const [joinBusy, setJoinBusy] = useState(false);
+
+  useEffect(() => { api.listUsers().then(setUsers); }, []);
+
+  const toggle = (id) => {
+    if (isSecret) { setSelected([id]); return; } // Secret Chat: pairwise ECDH only supports 2 people today (see ENCRYPTION.md)
+    setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
+  };
+
+  const create = async () => {
+    if (!name.trim() || selected.length === 0) return;
+    setBusy(true);
+    const group = await api.createGroup(name.trim(), selected, isSecret);
+    setBusy(false);
+    onCreated(group);
+  };
+
+  const joinViaCode = async () => {
+    if (!joinCode.trim()) return;
+    setJoinBusy(true); setJoinError("");
+    try {
+      const chat = await api.joinByInvite(joinCode.trim());
+      onCreated(chat);
+    } catch (e) { setJoinError(e.message); }
+    finally { setJoinBusy(false); }
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
+        <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text }}>New group</p>
+      </div>
+
+      <button onClick={() => setJoinOpen((v) => !v)} style={{ display: "flex", alignItems: "center", gap: 8, padding: "12px 14px", borderBottom: `1px solid ${T.border}` }}>
+        <Link2 size={16} color={violet} />
+        <span style={{ fontSize: 12.5, fontWeight: 600, color: T.text }}>Have an invite code? Join a group</span>
+        <ChevronRight size={14} color={T.textMuted} style={{ marginLeft: "auto", transform: joinOpen ? "rotate(90deg)" : "none" }} />
+      </button>
+      {joinOpen && (
+        <div style={{ padding: "10px 14px", borderBottom: `1px solid ${T.border}`, display: "flex", gap: 8 }}>
+          <input value={joinCode} onChange={(e) => setJoinCode(e.target.value)} placeholder="Enter invite code"
+            style={{ flex: 1, border: `1px solid ${T.border}`, borderRadius: 10, padding: 9, fontSize: 13, background: T.bg, color: T.text }} />
+          <button onClick={joinViaCode} disabled={joinBusy || !joinCode.trim()}
+            style={{ background: !joinCode.trim() ? T.border : brandGradient, color: "#fff", borderRadius: 10, padding: "9px 14px", fontWeight: 700, fontSize: 12.5 }}>
+            Join
+          </button>
+        </div>
+      )}
+      {joinError && <p style={{ margin: "0 14px 8px", fontSize: 11.5, color: "#E0708A" }}>{joinError}</p>}
+
+      <div style={{ padding: 14 }}>
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Group name"
+          style={{ width: "100%", border: `1px solid ${T.border}`, borderRadius: 12, padding: 10, fontSize: 14, background: T.bg, color: T.text }} />
+        <button onClick={() => { setIsSecret((v) => !v); if (!isSecret) setSelected((s) => s.slice(0, 1)); }} style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10, width: "100%", padding: "10px 12px", borderRadius: 12, background: isSecret ? "rgba(124,111,224,.1)" : T.bg, border: `1px solid ${isSecret ? violet : T.border}` }}>
+          <Lock size={15} color={isSecret ? violet : T.textMuted} />
+          <div style={{ flex: 1, textAlign: "left" }}>
+            <p style={{ margin: 0, fontSize: 12.5, fontWeight: 700, color: T.text }}>Secret Chat</p>
+            <p style={{ margin: 0, fontSize: 10.5, color: T.textFaint }}>End-to-end encrypted, one other person (see ENCRYPTION.md)</p>
+          </div>
+          <span style={{ width: 36, height: 20, borderRadius: 999, background: isSecret ? violet : "#ccc", position: "relative", flexShrink: 0 }}>
+            <span style={{ position: "absolute", top: 2, left: isSecret ? 18 : 2, width: 16, height: 16, borderRadius: "50%", background: "#fff" }} />
+          </span>
+        </button>
+      </div>
+      <div style={{ flex: 1, overflowY: "auto", padding: "0 14px" }}>
+        {users.map((u) => (
+          <button key={u.id} onClick={() => toggle(u.id)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 10, padding: "9px 0" }}>
+            <Avatar name={u.name} size={38} color={u.avatarColor} />
+            <span style={{ flex: 1, textAlign: "left", fontSize: 13.5, color: T.text }}>{u.name}</span>
+            <span style={{
+              width: 20, height: 20, borderRadius: "50%", border: `2px solid ${selected.includes(u.id) ? green : T.border}`,
+              background: selected.includes(u.id) ? green : "transparent", display: "flex", alignItems: "center", justifyContent: "center",
+            }}>
+              {selected.includes(u.id) && <Check size={12} color="#fff" />}
+            </span>
+          </button>
+        ))}
+      </div>
+      <div style={{ padding: 14 }}>
+        <button onClick={create} disabled={!name.trim() || selected.length === 0 || busy}
+          style={{ width: "100%", background: !name.trim() || selected.length === 0 ? T.border : brandGradient, color: "#fff", borderRadius: 12, padding: 12, fontWeight: 700 }}>
+          {busy ? "Creating…" : "Create group"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Message bubble ---------------- */
+function MessageBubble({ T, m, mine, meId, onEdit, onDelete, onReact, onStar, onPin, onForward, onStopLive }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(m.text);
+  const isStarred = m.starredBy?.includes(meId);
+
+  const myReaction = m.reactions?.[meId];
+  const reactionList = Object.values(m.reactions || {});
+
+  const renderContent = () => {
+    if (m.kind === "image") return <img src={m.fileUrl} alt="" style={{ maxWidth: 200, borderRadius: 10, display: "block" }} />;
+    if (m.kind === "video") return <video src={m.fileUrl} controls style={{ maxWidth: 200, borderRadius: 10, display: "block" }} />;
+    if (m.kind === "sticker") return <span style={{ fontSize: 46, lineHeight: 1, display: "block" }}>{m.text}</span>;
+    if (m.kind === "poll" && m.poll) return <PollCard T={T} chatId={m.chatId} msgId={m.id} poll={m.poll} meId={meId} />;
+    if (m.kind === "voice") return <audio src={m.fileUrl} controls style={{ height: 34 }} />;
+    if ((m.kind === "location" || m.kind === "live_location") && m.location) {
+      const { lat, lng } = m.location;
+      const isLive = m.kind === "live_location";
+      const stillLive = isLive && m.liveUntil && m.liveUntil > Date.now();
+      return (
+        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <a href={`https://www.google.com/maps?q=${lat},${lng}`} target="_blank" rel="noreferrer" style={{ display: "flex", flexDirection: "column", gap: 4, color: "inherit", textDecoration: "none" }}>
+            <div style={{ width: 180, height: 100, borderRadius: 10, background: T.bg, display: "flex", alignItems: "center", justifyContent: "center" }}>
+              <MapPin size={26} color="#E0708A" />
+            </div>
+            <span style={{ fontSize: 11.5, textDecoration: "underline" }}>
+              {isLive ? (stillLive ? "Live location · updating" : "Live location ended") : "Shared location"}
+            </span>
+          </a>
+          {mine && stillLive && (
+            <button onClick={() => onStopLive(m.id)} style={{ alignSelf: "flex-start", fontSize: 10.5, fontWeight: 700, color: "#E0708A" }}>Stop sharing</button>
+          )}
+        </div>
+      );
+    }
+    if (m.kind === "document") {
+      return (
+        <a href={m.fileUrl} target="_blank" rel="noreferrer" style={{ display: "flex", alignItems: "center", gap: 8, color: "inherit", textDecoration: "none" }}>
+          <FileText size={20} /> <span style={{ fontSize: 12.5, textDecoration: "underline" }}>{m.text || "Document"}</span>
+        </a>
+      );
+    }
+    return editing ? (
+      <input value={draft} autoFocus onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => { if (e.key === "Enter") { onEdit(m.id, draft); setEditing(false); } }}
+        style={{ border: "none", outline: "none", borderBottom: "1px solid rgba(0,0,0,.2)", background: "transparent", fontSize: 13.5 }} />
+    ) : <p style={{ margin: 0, fontSize: 13.5 }}>{renderTextWithMentions(m.text, T)} {m.edited && <span style={{ fontSize: 9.5, opacity: .6 }}>(edited)</span>}</p>;
+  };
+
+  return (
+    <div style={{ display: "flex", justifyContent: mine ? "flex-end" : "flex-start", marginBottom: 12 }}>
+      <div style={{ maxWidth: "75%" }}>
+        {m.isSuspicious && !mine && (
+          <div style={{ display: "flex", alignItems: "flex-start", gap: 6, borderRadius: 10, padding: "6px 9px", marginBottom: 4, background: "rgba(224,112,138,.12)", border: "1px solid rgba(224,112,138,.35)" }}>
+            <span style={{ fontSize: 13 }}>⚠️</span>
+            <span style={{ fontSize: 10.5, fontWeight: 600, color: "#E0708A" }}>
+              AI flagged this as suspicious ({m.spamScore}% risk){m.spamReasons?.[0] ? ` — ${m.spamReasons[0]}` : ""}. Don't click links or share OTP/PIN.
+            </span>
+          </div>
+        )}
+        {m.forwardedFrom && (
+          <p style={{ margin: "0 0 3px", fontSize: 10.5, fontStyle: "italic", color: T.textMuted, display: "flex", alignItems: "center", gap: 3 }}>
+            <Forward size={10} /> Forwarded
+          </p>
+        )}
+        <div
+          onClick={() => setMenuOpen((v) => !v)}
+          style={{
+            padding: "8px 12px", borderRadius: 14, background: mine ? T.bubbleMe : T.bubbleThem, color: T.text,
+            borderTopRightRadius: mine ? 4 : 14, borderTopLeftRadius: mine ? 14 : 4,
+            boxShadow: "0 1px 2px rgba(0,0,0,.08)", cursor: "pointer", position: "relative",
+          }}
+        >
+          {renderContent()}
+          <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 3, marginTop: 3 }}>
+            <span style={{ fontSize: 9.5, color: T.textMuted }}>{timeStr(m.time)}</span>
+            {mine && (
+              m.pending || m.queued
+                ? <Clock size={11} color={T.textFaint} />
+                : m.status === "seen" ? <CheckCheck size={12} color="#53BDEB" />
+                : m.status === "delivered" ? <CheckCheck size={12} color={T.textFaint} />
+                : <Check size={12} color={T.textFaint} />
+            )}
+          </div>
+          {reactionList.length > 0 && (
+            <span style={{ position: "absolute", bottom: -10, right: 8, background: T.card, border: `1px solid ${T.border}`, borderRadius: 999, fontSize: 11, padding: "0 4px" }}>
+              {reactionList[0]}{reactionList.length > 1 ? ` ${reactionList.length}` : ""}
+            </span>
+          )}
+        </div>
+        {menuOpen && (
+          <div style={{ display: "flex", justifyContent: mine ? "flex-end" : "flex-start", gap: 6, marginTop: 6, flexWrap: "wrap" }}>
+            <button onClick={() => onReact(m.id, "❤️")} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 999, padding: 6 }}><Heart size={12} color="#E0708A" /></button>
+            <button onClick={() => onStar(m.id, !isStarred)} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 999, padding: 6 }}><Star size={12} color={isStarred ? "#F5C518" : T.textMuted} fill={isStarred ? "#F5C518" : "none"} /></button>
+            <button onClick={() => onForward(m.id)} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 999, padding: 6 }}><Forward size={12} color={T.textMuted} /></button>
+            <button onClick={() => onPin(m.id)} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 999, padding: 6 }}><Pin size={12} color={T.textMuted} /></button>
+            {mine && m.kind === "text" && <button onClick={() => { setEditing(true); setMenuOpen(false); }} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 999, padding: 6 }}><Edit2 size={12} color={T.textMuted} /></button>}
+            {mine && <button onClick={() => onDelete(m.id)} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 999, padding: 6 }}><Trash2 size={12} color="#E0708A" /></button>}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Security Menu (Disappearing Messages, Block, Report) ---------------- */
+function SecurityMenu({ T, chat, onClose, isBlocked, setIsBlocked }) {
+  const [preset, setPreset] = useState(
+    chat.disappearing?.enabled
+      ? (chat.disappearing.durationMs === 24 * 60 * 60 * 1000 ? "24h" : chat.disappearing.durationMs === 7 * 24 * 60 * 60 * 1000 ? "7d" : "30d")
+      : "off"
+  );
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportReason, setReportReason] = useState("");
+  const [msg, setMsg] = useState("");
+
+  useEffect(() => {
+    if (chat.type !== "personal" || !chat.otherUser) return;
+    api.listBlocked().then((list) => setIsBlocked(list.some((u) => u.id === chat.otherUser.id))).catch(() => {});
+  }, [chat.id]);
+
+  const applyDisappearing = async (p) => {
+    setPreset(p);
+    await api.setDisappearing(chat.id, p);
+    setMsg(p === "off" ? "Disappearing messages turned off" : `Messages now disappear after ${p}`);
+    setTimeout(() => setMsg(""), 2000);
+  };
+
+  const toggleBlock = async () => {
+    if (!chat.otherUser) return;
+    if (isBlocked) await api.unblockUser(chat.otherUser.id);
+    else await api.blockUser(chat.otherUser.id);
+    setIsBlocked((v) => !v);
+  };
+
+  const submitReport = async () => {
+    const targetType = chat.type === "group" ? "group" : "user";
+    const targetId = chat.type === "group" ? chat.id : chat.otherUser?.id;
+    await api.reportContent(targetType, targetId, reportReason || "Not specified");
+    setReportOpen(false); setReportReason("");
+    setMsg("Reported — our team will review this.");
+    setTimeout(() => setMsg(""), 2500);
+  };
+
+  return (
+    <div style={{ padding: 12, borderBottom: `1px solid ${T.border}`, background: T.bg }}>
+      <p style={{ fontSize: 10.5, fontWeight: 700, color: T.textMuted, marginBottom: 6 }}>DISAPPEARING MESSAGES</p>
+      <div style={{ display: "flex", gap: 6, marginBottom: 12, flexWrap: "wrap" }}>
+        {["off", "24h", "7d", "30d"].map((p) => (
+          <button key={p} onClick={() => applyDisappearing(p)}
+            style={{ fontSize: 11, fontWeight: 700, padding: "6px 11px", borderRadius: 999, background: preset === p ? violet : T.card, color: preset === p ? "#fff" : T.text }}>
+            {p === "off" ? "Off" : p}
+          </button>
+        ))}
+      </div>
+
+      {chat.type === "personal" && (
+        <button onClick={toggleBlock} style={{ display: "flex", alignItems: "center", gap: 8, width: "100%", padding: "9px 0", borderTop: `1px solid ${T.border}` }}>
+          <UserX size={15} color={isBlocked ? green : "#E0708A"} />
+          <span style={{ fontSize: 12.5, fontWeight: 600, color: isBlocked ? green : "#E0708A" }}>{isBlocked ? "Unblock" : "Block"} {chat.otherUser?.name}</span>
+        </button>
+      )}
+
+      <button onClick={() => setReportOpen((v) => !v)} style={{ display: "flex", alignItems: "center", gap: 8, width: "100%", padding: "9px 0", borderTop: `1px solid ${T.border}` }}>
+        <AlertTriangle size={15} color="#E0708A" />
+        <span style={{ fontSize: 12.5, fontWeight: 600, color: "#E0708A" }}>Report {chat.type === "group" ? "this group" : chat.otherUser?.name}</span>
+      </button>
+      {reportOpen && (
+        <div style={{ marginTop: 8 }}>
+          <input value={reportReason} onChange={(e) => setReportReason(e.target.value)} placeholder="Reason (optional)"
+            style={{ width: "100%", fontSize: 12, border: `1px solid ${T.border}`, borderRadius: 8, padding: 8, background: T.card, color: T.text, marginBottom: 6 }} />
+          <button onClick={submitReport} style={{ fontSize: 11, fontWeight: 700, padding: "6px 14px", borderRadius: 8, background: "#E0708A", color: "#fff" }}>Submit report</button>
+        </div>
+      )}
+      {msg && <p style={{ fontSize: 11, color: green, marginTop: 8 }}>{msg}</p>}
+    </div>
+  );
+}
+
+/* ---------------- Chat ---------------- */
+function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModal, onBack, onStartCall, onNotify }) {
+  const [messages, setMessages] = useState([]);
+  const [text, setText] = useState("");
+  const [detail, setDetail] = useState(null);
+  const [typingUsers, setTypingUsers] = useState(new Set());
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [scheduleAt, setScheduleAt] = useState("");
+  const [scheduledList, setScheduledList] = useState([]);
+  const [aiPanelOpen, setAiPanelOpen] = useState(false);
+  const [securityMenuOpen, setSecurityMenuOpen] = useState(false);
+  const [isBlocked, setIsBlocked] = useState(false);
+  const [theirPublicKey, setTheirPublicKey] = useState(null);
+  const theirPublicKeyRef = useRef(null);
+  const lastSyncRef = useRef(0);
+  const [keysReady, setKeysReady] = useState(!chat.isSecret);
+  const [pinnedMessageId, setPinnedMessageId] = useState(chat.pinnedMessageId || null);
+  const [forwardingId, setForwardingId] = useState(null);
+  const [wallpaper, setWallpaperState] = useState(chat.wallpaper || null);
+  const [wallpaperPickerOpen, setWallpaperPickerOpen] = useState(false);
+  const [invitePanelOpen, setInvitePanelOpen] = useState(false);
+  const [stickerOpen, setStickerOpen] = useState(false);
+  const [pollOpen, setPollOpen] = useState(false);
+  const [locationPickerOpen, setLocationPickerOpen] = useState(false);
+  const scrollRef = useRef(null);
+  const fileInputRef = useRef(null);
+  const typingTimeout = useRef(null);
+  const mediaRecorder = useRef(null);
+  const audioChunks = useRef([]);
+
+  useEffect(() => { theirPublicKeyRef.current = theirPublicKey; }, [theirPublicKey]);
+
+  const refreshScheduled = () => api.getScheduled(chat.id).then(setScheduledList).catch(() => {});
+
+  // Secret Chats: publish my public key, fetch the other person's, and decrypt every
+  // message through that shared key before it ever touches component state — so the
+  // rest of ChatScreen/MessageBubble never has to know encryption is happening.
+  const decryptMsg = async (m) => {
+    const key = theirPublicKeyRef.current;
+    if (!chat.isSecret || !m.cipher || !key) return m;
+    const dec = await decryptFromChat(chat.id, m.cipher, key);
+    return { ...m, text: dec };
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function setupAndLoad() {
+      if (chat.isSecret) {
+        if (!isSecretChatSupported()) {
+          setKeysReady(false);
+          return;
+        }
+        const { publicKeyJwk } = await getOrCreateKeypair(chat.id);
+        await api.publishSecretKey(chat.id, publicKeyJwk);
+        const otherId = chat.members?.find((m) => m !== me.id) || chat.otherUser?.id;
+        const keys = await api.getSecretKeys(chat.id);
+        const theirs = keys.find((k) => k.userId === otherId);
+        if (cancelled) return;
+        theirPublicKeyRef.current = theirs?.publicKeyJwk || null;
+        setTheirPublicKey(theirs?.publicKeyJwk || null);
+        setKeysReady(true);
+      }
+
+      const raw = await api.getMessages(chat.id);
+      if (cancelled) return;
+      if (chat.isSecret) {
+        const key = theirPublicKeyRef.current || (await api.getSecretKeys(chat.id)).find((k) => k.userId !== me.id)?.publicKeyJwk;
+        const decrypted = await Promise.all(raw.map((m) => (m.cipher && key ? decryptFromChat(chat.id, m.cipher, key).then((dec) => ({ ...m, text: dec })) : m)));
+        if (!cancelled) setMessages(decrypted);
+      } else {
+        setMessages(raw);
+      }
+      lastSyncRef.current = Date.now();
+    }
+    setupAndLoad().catch(() => {});
+
+    api.getChat(chat.id).then(setDetail).catch(() => {});
+    refreshScheduled();
+    api.markSeen(chat.id).catch(() => {});
+
+    const socket = connectSocket();
+    socket?.emit("chat:join", chat.id);
+
+    const mergeMessage = (prev, final) => {
+      if (prev.some((m) => m.id === final.id)) {
+        return prev.map((m) => (m.id === final.id ? { ...m, ...final } : m));
+      }
+      if (final.clientTempId && prev.some((m) => m.id === final.clientTempId || m.clientTempId === final.clientTempId)) {
+        return prev.map((m) => ((m.id === final.clientTempId || m.clientTempId === final.clientTempId) ? final : m));
+      }
+      return [...prev, final];
+    };
+
+    const onNew = async (msg) => {
+      if (msg.chatId !== chat.id) return;
+      lastSyncRef.current = Math.max(lastSyncRef.current, msg.time || Date.now());
+      const final = await decryptMsg(msg);
+      setMessages((p) => mergeMessage(p, final));
+      if (msg.from !== me.id) {
+        socket?.emit("message:delivered", { chatId: chat.id, messageId: msg.id });
+        api.markSeen(chat.id).catch(() => {});
+      }
+    };
+    const onUpdate = async (msg) => {
+      if (msg.chatId !== chat.id) return;
+      lastSyncRef.current = Math.max(lastSyncRef.current, msg.updatedAt || msg.time || Date.now());
+      const final = await decryptMsg(msg);
+      setMessages((p) => p.map((m) => (m.id === final.id ? final : m)));
+    };
+    const onDel = ({ id, chatId }) => { if (chatId === chat.id) setMessages((p) => p.filter((m) => m.id !== id)); };
+    const onTypingStart = ({ userId, chatId }) => { if (chatId === chat.id && userId !== me.id) setTypingUsers((s) => new Set(s).add(userId)); };
+    const onTypingStop = ({ userId, chatId }) => { if (chatId === chat.id) setTypingUsers((s) => { const n = new Set(s); n.delete(userId); return n; }); };
+    const onPin = ({ chatId, pinnedMessageId: pid }) => { if (chatId === chat.id) setPinnedMessageId(pid); };
+    const onChatUpdated = ({ chatId, wallpaper: wp }) => { if (chatId === chat.id && wp !== undefined) setWallpaperState(wp); };
+    const onMemberJoined = ({ chatId }) => { if (chatId === chat.id) api.getChat(chat.id).then(setDetail).catch(() => {}); };
+    const onReconnect = () => {
+      socket?.emit("chat:join", chat.id);
+      socket?.emit("sync:missed", { since: Math.max(0, lastSyncRef.current - 2000), chatId: chat.id }, async (res) => {
+        if (!res?.ok || !res.messages?.length) return;
+        const decoded = await Promise.all(res.messages.map((m) => decryptMsg(m)));
+        setMessages((prev) => decoded.reduce((acc, m) => mergeMessage(acc, m), prev));
+        lastSyncRef.current = res.serverTime || Date.now();
+        api.markSeen(chat.id).catch(() => {});
+      });
+    };
+
+    socket?.on("message:new", onNew);
+    socket?.on("message:update", onUpdate);
+    socket?.on("message:delete", onDel);
+    socket?.on("typing:start", onTypingStart);
+    socket?.on("typing:stop", onTypingStop);
+    socket?.on("chat:pin", onPin);
+    socket?.on("chat:updated", onChatUpdated);
+    socket?.on("group:memberJoined", onMemberJoined);
+    socket?.on("connect", onReconnect);
+
+    return () => {
+      cancelled = true;
+      socket?.emit("typing:stop", chat.id);
+      socket?.emit("chat:leave", chat.id);
+      socket?.off("message:new", onNew);
+      socket?.off("message:update", onUpdate);
+      socket?.off("message:delete", onDel);
+      socket?.off("typing:start", onTypingStart);
+      socket?.off("typing:stop", onTypingStop);
+      socket?.off("chat:pin", onPin);
+      socket?.off("chat:updated", onChatUpdated);
+      socket?.off("group:memberJoined", onMemberJoined);
+      socket?.off("connect", onReconnect);
+    };
+  }, [chat.id]);
+
+  useEffect(() => { scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" }); }, [messages.length]);
+
+  const handleTyping = (val) => {
+    setText(val);
+    const socket = getSocket();
+    socket?.emit("typing:start", chat.id);
+    clearTimeout(typingTimeout.current);
+    typingTimeout.current = setTimeout(() => socket?.emit("typing:stop", chat.id), 1200);
+  };
+
+  const send = async (payload) => {
+    let outgoing = payload;
+    let localEcho = payload; // what we show ourselves immediately, before the server round-trip
+    const clientTempId = `tmp_${crypto.randomUUID?.() || (Date.now() + Math.random())}`;
+
+    if (chat.isSecret && payload.text) {
+      if (!theirPublicKeyRef.current) {
+        onNotify?.({ title: "Encryption pending", body: "Still exchanging keys for this Secret Chat. Try again in a moment.", tone: "warn" });
+        return;
+      }
+      const cipher = await encryptForChat(chat.id, payload.text, theirPublicKeyRef.current);
+      outgoing = { ...payload, text: "", cipher };
+      localEcho = payload;
+    }
+
+    const optimistic = {
+      id: clientTempId,
+      clientTempId,
+      chatId: chat.id,
+      from: me.id,
+      text: localEcho.text || "",
+      kind: payload.kind || "text",
+      fileUrl: payload.fileUrl || null,
+      time: Date.now(),
+      status: "sending",
+      pending: true,
+      seenBy: [],
+      reactions: {},
+    };
+    setMessages((prev) => [...prev, optimistic]);
+
+    try {
+      if (!navigator.onLine) throw new Error("OFFLINE");
+      const msg = await api.sendMessage(chat.id, { ...outgoing, clientTempId });
+      const display = chat.isSecret ? { ...msg, text: localEcho.text } : msg;
+      setMessages((prev) => {
+        const hasReal = prev.some((m) => m.id === display.id);
+        if (hasReal) return prev.filter((m) => m.id !== clientTempId).map((m) => (m.id === display.id ? display : m));
+        return prev.map((m) => (m.id === clientTempId ? display : m));
+      });
+    } catch (e) {
+      if (!chat.isSecret) {
+        enqueue({ chatId: chat.id, payload: { ...outgoing, clientTempId } });
+        setMessages((prev) => prev.map((m) => (m.id === clientTempId ? { ...m, pending: false, queued: true } : m)));
+        onNotify?.({ title: "Queued offline", body: "Message will send automatically when reconnected.", tone: "warn" });
+      } else {
+        setMessages((prev) => prev.filter((m) => m.id !== clientTempId));
+        onNotify?.({ title: "Send failed", body: e.message || "Could not send message", tone: "error" });
+      }
+    }
+  };
+
+  const sendText = () => {
+    if (!text.trim()) return;
+    if (chat.isSecret && !keysReady) { alert(isSecretChatSupported() ? "Setting up encryption…" : "This browser doesn't support Secret Chats (needs Web Crypto + IndexedDB)."); return; }
+    const t = text.trim(); setText("");
+    getSocket()?.emit("typing:stop", chat.id);
+    send({ text: t, kind: "text" });
+  };
+
+  const scheduleText = async () => {
+    if (!text.trim() || !scheduleAt) return;
+    const sendAt = new Date(scheduleAt).getTime();
+    await api.scheduleMessage(chat.id, { text: text.trim(), sendAt });
+    setText(""); setScheduleAt(""); setScheduleOpen(false);
+    refreshScheduled();
+  };
+  const cancelScheduled = async (id) => { await api.cancelScheduled(id); refreshScheduled(); };
+
+  const handleFile = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    const { fileUrl, kind, originalName } = await api.uploadFile(file);
+    send({ text: originalName, kind, fileUrl });
+  };
+
+  const startRecording = async () => {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const mr = new MediaRecorder(stream);
+    audioChunks.current = [];
+    mr.ondataavailable = (e) => audioChunks.current.push(e.data);
+    mr.onstop = async () => {
+      const blob = new Blob(audioChunks.current, { type: "audio/webm" });
+      const file = new File([blob], `voice-${Date.now()}.webm`, { type: "audio/webm" });
+      const { fileUrl, kind } = await api.uploadFile(file);
+      send({ text: "Voice message", kind, fileUrl });
+      stream.getTracks().forEach((t) => t.stop());
+    };
+    mediaRecorder.current = mr;
+    mr.start();
+    setRecording(true);
+  };
+  const stopRecording = () => { mediaRecorder.current?.stop(); setRecording(false); };
+
+  const editMsg = async (id, newText) => {
+    const updated = await api.editMessage(chat.id, id, newText);
+    setMessages((p) => p.map((m) => (m.id === id ? updated : m)));
+  };
+  const deleteMsg = async (id) => { await api.deleteMessage(chat.id, id); setMessages((p) => p.filter((m) => m.id !== id)); };
+  const reactMsg = async (id, emoji) => {
+    const updated = await api.reactToMessage(chat.id, id, emoji);
+    setMessages((p) => p.map((m) => (m.id === id ? updated : m)));
+  };
+  const starMsg = async (id, star) => {
+    const updated = await api.starMessage(chat.id, id, star);
+    setMessages((p) => p.map((m) => (m.id === id ? updated : m)));
+  };
+  const pinMsg = async (id) => {
+    await api.pinMessage(chat.id, id);
+    setPinnedMessageId(id);
+  };
+  const unpinMsg = async () => {
+    await api.unpinMessage(chat.id);
+    setPinnedMessageId(null);
+  };
+  const doForward = async (toChatIds) => {
+    if (forwardingId) await api.forwardMessage(chat.id, forwardingId, toChatIds);
+    setForwardingId(null);
+  };
+  const shareLocation = () => {
+    if (!navigator.geolocation) return;
+    navigator.geolocation.getCurrentPosition(async (pos) => {
+      const msg = await api.sendLocation(chat.id, pos.coords.latitude, pos.coords.longitude);
+      setMessages((p) => (p.some((m) => m.id === msg.id) ? p : [...p, msg]));
+    }, () => {});
+  };
+  const liveWatchRef = useRef(null);
+  const shareLiveLocation = (durationMs) => {
+    if (!navigator.geolocation) return;
+    navigator.geolocation.getCurrentPosition(async (pos) => {
+      const msg = await api.shareLiveLocation(chat.id, pos.coords.latitude, pos.coords.longitude, durationMs);
+      setMessages((p) => (p.some((m) => m.id === msg.id) ? p : [...p, msg]));
+      setLocationPickerOpen(false);
+      // Push a fresh position roughly every 10s until the sharer stops or it expires.
+      const watchId = navigator.geolocation.watchPosition(async (p2) => {
+        try { await api.updateLiveLocation(chat.id, msg.id, p2.coords.latitude, p2.coords.longitude); } catch { /* likely expired server-side; the interval below will clean up */ }
+      }, () => {}, { enableHighAccuracy: true });
+      const intervalId = setInterval(() => {
+        if (Date.now() > msg.liveUntil) { navigator.geolocation.clearWatch(watchId); clearInterval(intervalId); }
+      }, 10000);
+      liveWatchRef.current = { watchId, intervalId, msgId: msg.id };
+    }, () => {});
+  };
+  const stopLive = async (msgId) => {
+    if (liveWatchRef.current?.msgId === msgId) {
+      navigator.geolocation.clearWatch(liveWatchRef.current.watchId);
+      clearInterval(liveWatchRef.current.intervalId);
+      liveWatchRef.current = null;
+    }
+    await api.stopLiveLocation(chat.id, msgId);
+    setMessages((p) => p.map((m) => (m.id === msgId ? { ...m, liveUntil: Date.now() - 1 } : m)));
+  };
+  useEffect(() => () => {
+    if (liveWatchRef.current) { navigator.geolocation.clearWatch(liveWatchRef.current.watchId); clearInterval(liveWatchRef.current.intervalId); }
+  }, []);
+  const changeWallpaper = async (color) => {
+    await api.setWallpaper(chat.id, color);
+    setWallpaperState(color);
+  };
+
+  const title = chat.type === "group" ? chat.name : chat.otherUser?.name;
+  const online = chat.type === "personal" && presence.has(chat.otherUser?.id);
+  const subtitle = typingUsers.size > 0
+    ? (chat.type === "group" ? `${typingUsers.size} typing…` : "typing…")
+    : chat.type === "group"
+      ? (detail?.members?.map((m) => m.name).join(", ") || `${chat.memberCount} members`)
+      : (online ? "online" : formatLastSeen(lastSeen?.[chat.otherUser?.id]));
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
+        <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
+        {chat.type === "group" ? (
+          <div style={{ width: 36, height: 36, borderRadius: "50%", background: "rgba(124,111,224,.15)", display: "flex", alignItems: "center", justifyContent: "center" }}>
+            <Users size={16} color={violet} />
+          </div>
+        ) : <Avatar name={title || "?"} size={36} online={online} color={chat.otherUser?.avatarColor} avatarUrl={chat.otherUser?.avatarUrl} />}
+        <div style={{ flex: 1 }}>
+          <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text, display: "flex", alignItems: "center", gap: 5 }}>
+            {title}
+            {chat.isSecret && (
+              <span style={{ display: "flex", alignItems: "center", gap: 3, fontSize: 9.5, fontWeight: 700, color: keysReady ? violet : T.textFaint, background: keysReady ? "rgba(124,111,224,.12)" : T.bg, borderRadius: 999, padding: "2px 6px" }}>
+                <Lock size={9} /> {keysReady ? "Encrypted" : "Setting up…"}
+              </span>
+            )}
+          </p>
+          <p style={{ margin: 0, fontSize: 11, color: typingUsers.size > 0 || online ? "#16A34A" : T.textMuted, fontWeight: typingUsers.size > 0 ? 600 : 400 }}>{subtitle}</p>
+        </div>
+        {connState && connState.status !== "connected" && (
+          <button onClick={onOpenLiveModal} title="Connection status" style={{ fontSize: 10, fontWeight: 700, color: "#D97706", background: "rgba(217,119,6,.14)", borderRadius: 999, padding: "3px 7px" }}>
+            {connState.status === "offline" ? "Offline" : "Syncing"}
+          </button>
+        )}
+        <button onClick={() => onStartCall(chat, "voice")}><Phone size={18} color={T.textMuted} /></button>
+        <button onClick={() => onStartCall(chat, "video")}><VideoIcon size={19} color={T.textMuted} /></button>
+        <button onClick={() => setAiPanelOpen((v) => !v)}><Sparkles size={19} color={aiPanelOpen ? violet : T.textMuted} /></button>
+        <button onClick={() => setSecurityMenuOpen((v) => !v)}><ShieldCheck size={18} color={securityMenuOpen ? violet : T.textMuted} /></button>
+        <button onClick={() => setWallpaperPickerOpen((v) => !v)}><ImageIcon size={18} color={wallpaperPickerOpen ? violet : T.textMuted} /></button>
+        {chat.type === "group" && (
+          <button onClick={() => setInvitePanelOpen((v) => !v)}><Link2 size={18} color={invitePanelOpen ? violet : T.textMuted} /></button>
+        )}
+      </div>
+
+      {invitePanelOpen && chat.type === "group" && (
+        <GroupInvitePanel T={T} chat={chat} onClose={() => setInvitePanelOpen(false)} />
+      )}
+
+      {wallpaperPickerOpen && (
+        <div style={{ display: "flex", gap: 8, alignItems: "center", padding: "10px 16px", borderBottom: `1px solid ${T.border}`, overflowX: "auto" }}>
+          <span style={{ fontSize: 11, fontWeight: 700, color: T.textMuted, flexShrink: 0 }}>Wallpaper:</span>
+          {[null, "#FDE3ED", "#D9E8F5", "#F5E3D9", "#E3D9F5", "#111B21"].map((c) => (
+            <button key={c || "default"} onClick={() => changeWallpaper(c)} style={{
+              flexShrink: 0, width: 28, height: 28, borderRadius: "50%", background: c || T.bg,
+              border: wallpaper === c ? `2px solid ${violet}` : `1px solid ${T.border}`,
+            }} />
+          ))}
+        </div>
+      )}
+
+      {securityMenuOpen && (
+        <SecurityMenu T={T} chat={chat} onClose={() => setSecurityMenuOpen(false)} isBlocked={isBlocked} setIsBlocked={setIsBlocked} />
+      )}
+      {aiPanelOpen && <AIToolsPanel T={T} chat={chat} onClose={() => setAiPanelOpen(false)} onUseText={(t) => setText(t)} />}
+
+      {pinnedMessageId && (() => {
+        const pinned = messages.find((m) => m.id === pinnedMessageId);
+        return (
+          <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 14px", background: T.card, borderBottom: `1px solid ${T.border}` }}>
+            <Pin size={14} color={violet} />
+            <p style={{ flex: 1, margin: 0, fontSize: 12, color: T.text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+              {pinned ? (pinned.kind === "text" ? pinned.text : `[${pinned.kind}]`) : "Pinned message"}
+            </p>
+            <button onClick={unpinMsg}><X size={14} color={T.textMuted} /></button>
+          </div>
+        );
+      })()}
+
+      <div ref={scrollRef} style={{ flex: 1, overflowY: "auto", padding: 12, background: wallpaper || T.bg }}>
+        {messages.map((m) => (
+          <MessageBubble key={m.id} T={T} m={m} mine={m.from === me.id} meId={me.id} onEdit={editMsg} onDelete={deleteMsg} onReact={reactMsg} onStar={starMsg} onPin={pinMsg} onForward={setForwardingId} onStopLive={stopLive} />
+        ))}
+      </div>
+
+      {scheduledList.length > 0 && (
+        <div style={{ padding: "6px 12px", borderTop: `1px solid ${T.border}` }}>
+          {scheduledList.map((s) => (
+            <div key={s.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 0" }}>
+              <Clock size={12} color={T.textMuted} />
+              <span style={{ flex: 1, fontSize: 11.5, color: T.textMuted }}>
+                "{s.text}" — {new Date(s.sendAt).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}
+              </span>
+              <button onClick={() => cancelScheduled(s.id)}><X size={12} color="#E0708A" /></button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {emojiOpen && (
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(8, 1fr)", gap: 6, padding: 10, borderTop: `1px solid ${T.border}` }}>
+          {EMOJIS.map((e) => (
+            <button key={e} onClick={() => { setText((t) => t + e); setEmojiOpen(false); }} style={{ fontSize: 20 }}>{e}</button>
+          ))}
+        </div>
+      )}
+
+      {stickerOpen && (
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(8, 1fr)", gap: 6, padding: 10, borderTop: `1px solid ${T.border}` }}>
+          {STICKERS.map((s) => (
+            <button key={s} onClick={async () => { const msg = await api.sendSticker(chat.id, s); setMessages((p) => (p.some((m) => m.id === msg.id) ? p : [...p, msg])); setStickerOpen(false); }} style={{ fontSize: 26 }}>{s}</button>
+          ))}
+        </div>
+      )}
+
+      {pollOpen && (
+        <PollComposer T={T} onCancel={() => setPollOpen(false)} onSend={async (question, options) => {
+          const msg = await api.sendPoll(chat.id, question, options);
+          setMessages((p) => (p.some((m) => m.id === msg.id) ? p : [...p, msg]));
+          setPollOpen(false);
+        }} />
+      )}
+
+      {locationPickerOpen && (
+        <div style={{ padding: 14, borderTop: `1px solid ${T.border}` }}>
+          <button onClick={() => { shareLocation(); setLocationPickerOpen(false); }} style={{ display: "flex", alignItems: "center", gap: 10, width: "100%", padding: "10px 4px" }}>
+            <MapPin size={18} color="#E0708A" />
+            <span style={{ fontSize: 13, color: T.text }}>Share current location</span>
+          </button>
+          <p style={{ margin: "6px 0 6px 4px", fontSize: 11, fontWeight: 700, color: T.textMuted }}>Share live location for…</p>
+          <div style={{ display: "flex", gap: 8 }}>
+            {[["15 min", 15 * 60000], ["1 hour", 60 * 60000], ["8 hours", 8 * 60 * 60000]].map(([label, ms]) => (
+              <button key={label} onClick={() => shareLiveLocation(ms)} style={{ flex: 1, background: T.bg, borderRadius: 10, padding: 10, fontSize: 12, fontWeight: 600, color: T.text }}>
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {scheduleOpen && (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, padding: 10, borderTop: `1px solid ${T.border}` }}>
+          <input type="datetime-local" value={scheduleAt} onChange={(e) => setScheduleAt(e.target.value)}
+            style={{ flex: 1, border: `1px solid ${T.border}`, borderRadius: 10, padding: 8, fontSize: 12.5, background: T.bg, color: T.text }} />
+          <button onClick={scheduleText} disabled={!text.trim() || !scheduleAt}
+            style={{ background: brandGradient, color: "#fff", borderRadius: 10, padding: "8px 12px", fontSize: 12, fontWeight: 700 }}>
+            Schedule
+          </button>
+        </div>
+      )}
+
+      <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 12px", borderTop: `1px solid ${T.border}` }}>
+        <button onClick={() => setEmojiOpen((v) => !v)}><Smile size={19} color={T.textMuted} /></button>
+        <button onClick={() => setStickerOpen((v) => !v)}><Sticker size={19} color={stickerOpen ? green : T.textMuted} /></button>
+        <button onClick={() => setPollOpen((v) => !v)}><BarChart3 size={18} color={pollOpen ? green : T.textMuted} /></button>
+        <button onClick={() => fileInputRef.current?.click()}><Paperclip size={19} color={T.textMuted} /></button>
+        <button onClick={() => setLocationPickerOpen((v) => !v)}><MapPin size={18} color={locationPickerOpen ? green : T.textMuted} /></button>
+        <button onClick={() => setScheduleOpen((v) => !v)}><Clock size={18} color={scheduleOpen ? green : T.textMuted} /></button>
+        <input ref={fileInputRef} type="file" hidden onChange={handleFile} />
+        <div style={{ flex: 1, display: "flex", alignItems: "center", background: T.bg, borderRadius: 20, padding: "8px 14px" }}>
+          <input value={text} onChange={(e) => handleTyping(e.target.value)} onKeyDown={(e) => e.key === "Enter" && sendText()}
+            placeholder="Message" style={{ border: "none", outline: "none", background: "transparent", flex: 1, fontSize: 13.5, color: T.text }} />
+        </div>
+        {text ? (
+          <button onClick={sendText} style={{ width: 38, height: 38, borderRadius: "50%", background: brandGradient, display: "flex", alignItems: "center", justifyContent: "center" }}>
+            <Send size={16} color="#fff" />
+          </button>
+        ) : (
+          <button onClick={recording ? stopRecording : startRecording} style={{ width: 38, height: 38, borderRadius: "50%", background: recording ? "#E0708A" : green, display: "flex", alignItems: "center", justifyContent: "center" }}>
+            {recording ? <Square size={14} color="#fff" /> : <Mic size={16} color="#fff" />}
+          </button>
+        )}
+      </div>
+
+      {forwardingId && <ForwardPicker T={T} onClose={() => setForwardingId(null)} onConfirm={doForward} />}
+    </div>
+  );
+}
+
+// Shows a group's invite code with copy + regenerate (regenerating invalidates the old link).
+function GroupInvitePanel({ T, chat, onClose }) {
+  const [code, setCode] = useState(chat.inviteCode || "");
+  const [copied, setCopied] = useState(false);
+
+  const inviteText = `Join "${chat.name}" on Chatnova! Open the app and use invite code: ${code}`;
+
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(inviteText); setCopied(true); setTimeout(() => setCopied(false), 1500); }
+    catch { /* clipboard may be unavailable — copy button just won't confirm */ }
+  };
+
+  const regenerate = async () => {
+    const { inviteCode } = await api.regenerateInvite(chat.id);
+    setCode(inviteCode);
+  };
+
+  return (
+    <div style={{ padding: "12px 16px", borderBottom: `1px solid ${T.border}`, background: T.card }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+        <p style={{ margin: 0, fontSize: 12, fontWeight: 700, color: T.text }}>Invite people to this group</p>
+        <button onClick={onClose}><X size={16} color={T.textMuted} /></button>
+      </div>
+      <div style={{ background: T.bg, borderRadius: 10, padding: "10px 12px", fontSize: 12.5, color: T.text, marginBottom: 8, wordBreak: "break-all" }}>
+        Invite code: <strong>{code}</strong>
+      </div>
+      <div style={{ display: "flex", gap: 8 }}>
+        <button onClick={copy} style={{ flex: 1, background: brandGradient, color: "#fff", borderRadius: 10, padding: 10, fontWeight: 700, fontSize: 12.5 }}>
+          {copied ? "Copied ✓" : "Copy invite"}
+        </button>
+        <button onClick={regenerate} style={{ padding: "10px 14px", borderRadius: 10, border: `1px solid ${T.border}`, color: T.textMuted }}>
+          <RefreshCw size={14} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+
+// Renders a poll message: tap an option to vote (single-choice; tapping your own vote
+// again un-votes). Percentages are computed from total votes across all options.
+function PollCard({ T, chatId, msgId, poll, meId }) {
+  const [busy, setBusy] = useState(false);
+  const totalVotes = poll.options.reduce((sum, o) => sum + o.votes.length, 0);
+
+  const vote = async (optionId) => {
+    if (busy) return;
+    setBusy(true);
+    try { await api.votePoll(chatId, msgId, optionId); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <div style={{ minWidth: 200 }}>
+      <p style={{ margin: "0 0 8px", fontWeight: 700, fontSize: 13 }}>{poll.question}</p>
+      {poll.options.map((o) => {
+        const pct = totalVotes ? Math.round((o.votes.length / totalVotes) * 100) : 0;
+        const mine = o.votes.includes(meId);
+        return (
+          <button key={o.id} onClick={() => vote(o.id)} disabled={busy} style={{
+            position: "relative", width: "100%", textAlign: "left", borderRadius: 10, padding: "8px 10px",
+            marginBottom: 6, overflow: "hidden", border: `1px solid ${mine ? violet : "rgba(0,0,0,.1)"}`, background: "rgba(255,255,255,.5)",
+          }}>
+            <div style={{ position: "absolute", inset: 0, width: `${pct}%`, background: mine ? "rgba(124,111,224,.25)" : "rgba(0,0,0,.06)", transition: "width .2s" }} />
+            <div style={{ position: "relative", display: "flex", justifyContent: "space-between", fontSize: 12.5 }}>
+              <span>{mine ? "✓ " : ""}{o.text}</span>
+              <span>{pct}%</span>
+            </div>
+          </button>
+        );
+      })}
+      <p style={{ margin: "4px 0 0", fontSize: 10.5, opacity: .65 }}>{totalVotes} vote{totalVotes !== 1 ? "s" : ""}</p>
+    </div>
+  );
+}
+
+// Small inline panel for composing a poll: one question, 2-4 options.
+function PollComposer({ T, onCancel, onSend }) {
+  const [question, setQuestion] = useState("");
+  const [options, setOptions] = useState(["", ""]);
+  const [busy, setBusy] = useState(false);
+
+  const updateOption = (i, v) => setOptions((o) => o.map((x, idx) => (idx === i ? v : x)));
+  const addOption = () => options.length < 4 && setOptions((o) => [...o, ""]);
+  const removeOption = (i) => setOptions((o) => o.filter((_, idx) => idx !== i));
+
+  const canSend = question.trim() && options.filter((o) => o.trim()).length >= 2;
+
+  const send = async () => {
+    if (!canSend || busy) return;
+    setBusy(true);
+    try { await onSend(question.trim(), options.filter((o) => o.trim())); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <div style={{ padding: 14, borderTop: `1px solid ${T.border}` }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+        <p style={{ margin: 0, fontSize: 12.5, fontWeight: 700, color: T.text }}>Create a poll</p>
+        <button onClick={onCancel}><X size={16} color={T.textMuted} /></button>
+      </div>
+      <input value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="Ask a question"
+        style={{ width: "100%", border: `1px solid ${T.border}`, borderRadius: 10, padding: 9, fontSize: 13, background: T.bg, color: T.text, marginBottom: 8 }} />
+      {options.map((opt, i) => (
+        <div key={i} style={{ display: "flex", gap: 6, marginBottom: 6 }}>
+          <input value={opt} onChange={(e) => updateOption(i, e.target.value)} placeholder={`Option ${i + 1}`}
+            style={{ flex: 1, border: `1px solid ${T.border}`, borderRadius: 10, padding: 8, fontSize: 12.5, background: T.bg, color: T.text }} />
+          {options.length > 2 && <button onClick={() => removeOption(i)}><X size={14} color={T.textMuted} /></button>}
+        </div>
+      ))}
+      {options.length < 4 && (
+        <button onClick={addOption} style={{ fontSize: 12, color: violet, fontWeight: 600, marginBottom: 10 }}>+ Add option</button>
+      )}
+      <button onClick={send} disabled={!canSend || busy}
+        style={{ width: "100%", background: !canSend ? T.border : brandGradient, color: "#fff", borderRadius: 10, padding: 10, fontWeight: 700, fontSize: 13 }}>
+        Send poll
+      </button>
+    </div>
+  );
+}
+
+
+function ForwardPicker({ T, onClose, onConfirm }) {
+  const [chats, setChats] = useState([]);
+  const [selected, setSelected] = useState([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => { api.getChats().then((c) => { setChats(c); setLoading(false); }); }, []);
+
+  const toggle = (id) => setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
+
+  return (
+    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.5)", display: "flex", alignItems: "flex-end", zIndex: 40 }}>
+      <div style={{ background: T.card, borderRadius: "18px 18px 0 0", width: "100%", maxHeight: "70%", display: "flex", flexDirection: "column" }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "14px 16px", borderBottom: `1px solid ${T.border}` }}>
+          <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text }}>Forward to…</p>
+          <button onClick={onClose}><X size={18} color={T.textMuted} /></button>
+        </div>
+        <div style={{ flex: 1, overflowY: "auto" }}>
+          {loading ? (
+            <p style={{ textAlign: "center", marginTop: 20, color: T.textFaint, fontSize: 13 }}>Loading…</p>
+          ) : chats.map((c) => {
+            const label = c.type === "group" ? c.name : c.otherUser?.name;
+            return (
+              <button key={c.id} onClick={() => toggle(c.id)} style={{ display: "flex", alignItems: "center", gap: 10, width: "100%", padding: "10px 16px" }}>
+                <Avatar name={label} size={38} color={c.otherUser?.avatarColor} avatarUrl={c.otherUser?.avatarUrl} />
+                <span style={{ flex: 1, textAlign: "left", fontSize: 13, color: T.text }}>{label}</span>
+                <div style={{ width: 20, height: 20, borderRadius: "50%", border: `2px solid ${T.border}`, background: selected.includes(c.id) ? brandGradient : "transparent" }} />
+              </button>
+            );
+          })}
+        </div>
+        <div style={{ padding: 14 }}>
+          <button onClick={() => onConfirm(selected)} disabled={selected.length === 0}
+            style={{ width: "100%", background: selected.length === 0 ? T.border : brandGradient, color: "#fff", borderRadius: 12, padding: 12, fontWeight: 700, fontSize: 13.5 }}>
+            Forward{selected.length > 0 ? ` (${selected.length})` : ""}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- AI Tools Panel (Summary, Replies, Translate, Reminders) ---------------- */
+function AIToolsPanel({ T, chat, onClose, onUseText }) {
+  const [tab, setTab] = useState("summary");
+  const [loading, setLoading] = useState(false);
+
+  const [summary, setSummary] = useState(null);
+  const [summaryScope, setSummaryScope] = useState("all");
+
+  const [replies, setReplies] = useState(null);
+  const [tone, setTone] = useState("smart");
+
+  const [targetLang, setTargetLang] = useState("Telugu");
+  const [translation, setTranslation] = useState(null);
+
+  const [reminderCandidates, setReminderCandidates] = useState(null);
+
+  const runSummary = async (scope) => {
+    setSummaryScope(scope); setLoading(true);
+    try { setSummary(await api.aiSummarizeChat(chat.id, scope)); } finally { setLoading(false); }
+  };
+  const runReplies = async (t) => {
+    setTone(t); setLoading(true);
+    try { setReplies(await api.aiReply(chat.id, t)); } finally { setLoading(false); }
+  };
+  const runTranslate = async () => {
+    setLoading(true);
+    try { setTranslation(await api.aiTranslateChat(chat.id, targetLang)); } finally { setLoading(false); }
+  };
+  const runDetectReminders = async () => {
+    setLoading(true);
+    try { setReminderCandidates(await api.aiDetectReminders(chat.id)); } finally { setLoading(false); }
+  };
+  const confirmReminder = async (c) => {
+    await api.aiCreateReminder({ chatId: c.chatId, messageId: c.messageId, type: c.type, title: c.title, date: c.suggestedDate });
+    setReminderCandidates((prev) => prev.filter((x) => x.messageId !== c.messageId));
+  };
+
+  const tabs = [
+    { id: "summary", label: "Summarize" },
+    { id: "replies", label: "Suggest reply" },
+    { id: "translate", label: "Translate" },
+    { id: "reminders", label: "Reminders" },
+  ];
+
+  return (
+    <div style={{ borderBottom: `1px solid ${T.border}`, background: T.bg, maxHeight: 260, overflowY: "auto" }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "8px 12px 0" }}>
+        <div style={{ display: "flex", gap: 6, overflowX: "auto" }}>
+          {tabs.map((t) => (
+            <button key={t.id} onClick={() => setTab(t.id)}
+              style={{ fontSize: 11, fontWeight: 700, padding: "5px 10px", borderRadius: 999, whiteSpace: "nowrap", background: tab === t.id ? violet : T.card, color: tab === t.id ? "#fff" : T.textMuted }}>
+              {t.label}
+            </button>
+          ))}
+        </div>
+        <button onClick={onClose}><X size={15} color={T.textMuted} /></button>
+      </div>
+
+      <div style={{ padding: 12 }}>
+        {tab === "summary" && (
+          <>
+            <div style={{ display: "flex", gap: 6, marginBottom: 8 }}>
+              <button onClick={() => runSummary("all")} style={{ fontSize: 10.5, fontWeight: 700, padding: "5px 9px", borderRadius: 8, background: summaryScope === "all" ? violet : T.card, color: summaryScope === "all" ? "#fff" : T.text }}>Whole chat</button>
+              <button onClick={() => runSummary("unread")} style={{ fontSize: 10.5, fontWeight: 700, padding: "5px 9px", borderRadius: 8, background: summaryScope === "unread" ? violet : T.card, color: summaryScope === "unread" ? "#fff" : T.text }}>Unread only</button>
+            </div>
+            {loading ? <p style={{ fontSize: 11.5, color: T.textFaint }}>Summarizing…</p> :
+              summary ? <p style={{ fontSize: 12, color: T.text, lineHeight: 1.5 }}>{summary.summary}</p> :
+              <p style={{ fontSize: 11.5, color: T.textFaint }}>Pick an option to summarize this {chat.type === "group" ? "group" : ""} chat.</p>}
+          </>
+        )}
+
+        {tab === "replies" && (
+          <>
+            <div style={{ display: "flex", gap: 6, marginBottom: 8, flexWrap: "wrap" }}>
+              {["smart", "formal", "friendly", "short", "long"].map((t) => (
+                <button key={t} onClick={() => runReplies(t)} style={{ fontSize: 10.5, fontWeight: 700, padding: "5px 9px", borderRadius: 8, textTransform: "capitalize", background: tone === t ? violet : T.card, color: tone === t ? "#fff" : T.text }}>{t}</button>
+              ))}
+            </div>
+            {loading ? <p style={{ fontSize: 11.5, color: T.textFaint }}>Thinking…</p> :
+              replies ? (
+                <div style={{ display: "flex", alignItems: "center", gap: 8, background: T.card, borderRadius: 10, padding: 9 }}>
+                  <p style={{ flex: 1, fontSize: 12, color: T.text, margin: 0 }}>{replies.suggestion}</p>
+                  <button onClick={() => { onUseText(replies.suggestion); onClose(); }} style={{ fontSize: 10.5, fontWeight: 700, color: green }}>Use</button>
+                </div>
+              ) : <p style={{ fontSize: 11.5, color: T.textFaint }}>Pick a tone for a context-aware reply suggestion.</p>}
+          </>
+        )}
+
+        {tab === "translate" && (
+          <>
+            <div style={{ display: "flex", gap: 6, marginBottom: 8 }}>
+              <input value={targetLang} onChange={(e) => setTargetLang(e.target.value)} placeholder="Target language (e.g. Telugu)"
+                style={{ flex: 1, fontSize: 11.5, border: `1px solid ${T.border}`, borderRadius: 8, padding: "6px 9px", background: T.card, color: T.text }} />
+              <button onClick={runTranslate} style={{ fontSize: 10.5, fontWeight: 700, padding: "5px 12px", borderRadius: 8, background: violet, color: "#fff" }}>Go</button>
+            </div>
+            {loading ? <p style={{ fontSize: 11.5, color: T.textFaint }}>Translating…</p> :
+              translation ? (
+                <div style={{ maxHeight: 140, overflowY: "auto" }}>
+                  {translation.map((t) => (
+                    <div key={t.id} style={{ marginBottom: 6, fontSize: 11.5 }}>
+                      <p style={{ margin: 0, color: T.textFaint }}>{t.original}</p>
+                      <p style={{ margin: 0, color: T.text, fontWeight: 600 }}>{t.translated}</p>
+                    </div>
+                  ))}
+                </div>
+              ) : <p style={{ fontSize: 11.5, color: T.textFaint }}>Translates the last 30 messages of this chat.</p>}
+          </>
+        )}
+
+        {tab === "reminders" && (
+          <>
+            <button onClick={runDetectReminders} style={{ fontSize: 10.5, fontWeight: 700, padding: "5px 9px", borderRadius: 8, background: violet, color: "#fff", marginBottom: 8 }}>
+              Scan for reminders
+            </button>
+            {loading ? <p style={{ fontSize: 11.5, color: T.textFaint }}>Scanning…</p> :
+              reminderCandidates ? (
+                reminderCandidates.length === 0 ? <p style={{ fontSize: 11.5, color: T.textFaint }}>Nothing reminder-worthy found in recent messages.</p> :
+                reminderCandidates.map((c) => (
+                  <div key={c.messageId} style={{ display: "flex", alignItems: "center", gap: 8, background: T.card, borderRadius: 10, padding: 9, marginBottom: 6 }}>
+                    <div style={{ flex: 1 }}>
+                      <p style={{ margin: 0, fontSize: 11.5, fontWeight: 700, color: T.text, textTransform: "capitalize" }}>{c.type}: {c.title}</p>
+                      <p style={{ margin: 0, fontSize: 10, color: T.textFaint }}>{new Date(c.suggestedDate).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</p>
+                    </div>
+                    <button onClick={() => confirmReminder(c)} style={{ fontSize: 10.5, fontWeight: 700, color: green }}>Confirm</button>
+                  </div>
+                ))
+              ) : <p style={{ fontSize: 11.5, color: T.textFaint }}>Scans recent messages for meetings, birthdays, payments, interviews & deadlines.</p>}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Call screen (Voice/Video/Group + Screen Share) ---------------- */
+function CallScreen({ T, call, me, participantsInfo, onEnd }) {
+  // call: { callId, chatId, callType, isGroup, groupName, existingParticipants: [userId] }
+  const [callManager, setCallManager] = useState(null);
+  const [localStream, setLocalStream] = useState(null);
+  const [remoteStreams, setRemoteStreams] = useState({}); // userId -> MediaStream
+  const [muted, setMuted] = useState(false);
+  const [cameraOff, setCameraOff] = useState(call.callType !== "video");
+  const [sharingScreen, setSharingScreen] = useState(false);
+  const [seconds, setSeconds] = useState(0);
+  const [effectsOpen, setEffectsOpen] = useState(false);
+  const [activeEffect, setActiveEffect] = useState("none");
+  const [effectBusy, setEffectBusy] = useState(false);
+  const localVideoRef = useRef(null);
+
+  useEffect(() => {
+    let manager;
+    let cancelled = false;
+
+    (async () => {
+      const { iceServers } = await api.getIceServers();
+      const socket = getSocket();
+
+      manager = new CallManager({
+        socket, callId: call.callId, iceServers,
+        onLocalStream: (stream) => { if (!cancelled) setLocalStream(stream); },
+        onRemoteStream: (userId, stream) => { if (!cancelled) setRemoteStreams((p) => ({ ...p, [userId]: stream })); },
+        onParticipantLeft: (userId) => { if (!cancelled) setRemoteStreams((p) => { const n = { ...p }; delete n[userId]; return n; }); },
+      });
+
+      await manager.startLocalMedia(call.callType);
+      if (cancelled) return;
+      setCallManager(manager);
+
+      // Connect to everyone already in the call (mesh topology).
+      (call.existingParticipants || []).forEach((uid) => manager.connectTo(uid));
+
+      const onOffer = ({ fromUserId, sdp }) => manager.handleOffer(fromUserId, sdp);
+      const onAnswer = ({ fromUserId, sdp }) => manager.handleAnswer(fromUserId, sdp);
+      const onIce = ({ fromUserId, candidate }) => manager.handleIceCandidate(fromUserId, candidate);
+      // NOTE: existing participants do NOT call connectTo() here — only the newly-joining
+      // participant initiates offers (via the `existingParticipants` loop above). If both
+      // sides tried to offer simultaneously we'd get SDP glare. Existing participants just
+      // wait for the incoming offer, which lazily creates their side of the peer connection.
+      const onLeft = ({ userId }) => setRemoteStreams((p) => { const n = { ...p }; delete n[userId]; return n; });
+
+      socket.on("webrtc:offer", onOffer);
+      socket.on("webrtc:answer", onAnswer);
+      socket.on("webrtc:ice-candidate", onIce);
+      socket.on("call:participant-left", onLeft);
+
+      manager._cleanupListeners = () => {
+        socket.off("webrtc:offer", onOffer);
+        socket.off("webrtc:answer", onAnswer);
+        socket.off("webrtc:ice-candidate", onIce);
+        socket.off("call:participant-left", onLeft);
+      };
+    })();
+
+    return () => {
+      cancelled = true;
+      manager?._cleanupListeners?.();
+      manager?.endCall();
+    };
+  }, [call.callId]);
+
+  useEffect(() => {
+    if (localVideoRef.current && localStream) localVideoRef.current.srcObject = localStream;
+  }, [localStream]);
+
+  useEffect(() => {
+    const t = setInterval(() => setSeconds((s) => s + 1), 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  const mm = String(Math.floor(seconds / 60)).padStart(2, "0");
+  const ss = String(seconds % 60).padStart(2, "0");
+
+  const toggleMute = () => setMuted(callManager?.toggleMute() ?? false);
+  const toggleCamera = () => setCameraOff(callManager?.toggleCamera() ?? false);
+  const toggleScreenShare = async () => {
+    if (!callManager) return;
+    if (sharingScreen) { callManager.stopScreenShare(); setSharingScreen(false); }
+    else { await callManager.startScreenShare(); setSharingScreen(true); }
+  };
+  const hangUp = () => { callManager?.endCall(); onEnd(); };
+
+  const chooseEffect = async (effectId) => {
+    if (!callManager || effectBusy) return;
+    setEffectBusy(true);
+    try {
+      if (effectId === "none") await callManager.clearVideoEffect();
+      else await callManager.applyVideoEffect(effectId);
+      setActiveEffect(effectId);
+    } catch (e) {
+      console.warn("Failed to apply video effect", e);
+    } finally {
+      setEffectBusy(false);
+    }
+  };
+
+  const remoteEntries = Object.entries(remoteStreams);
+  const otherPersonName = Object.values(participantsInfo || {})[0]?.name;
+
+  return (
+    <div style={{ position: "absolute", inset: 0, background: "linear-gradient(180deg, #0B141A 0%, #111B21 100%)", display: "flex", flexDirection: "column", zIndex: 20 }}>
+      <div style={{ textAlign: "center", padding: "20px 0 8px", color: "rgba(255,255,255,.6)", fontSize: 12, fontWeight: 600 }}>
+        {call.callType === "video" ? "Video call" : "Voice call"} · {mm}:{ss}
+        {sharingScreen && <span style={{ marginLeft: 8, color: "#7C6FE0" }}>· Sharing screen</span>}
+      </div>
+
+      <div style={{ flex: 1, display: "grid", gridTemplateColumns: remoteEntries.length > 1 ? "1fr 1fr" : "1fr", gap: 4, padding: 8, alignContent: "center" }}>
+        {remoteEntries.length === 0 ? (
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 10 }}>
+            <Avatar name={call.isGroup ? call.groupName : (otherPersonName || "?")} size={90} />
+            <p style={{ color: "#fff", fontWeight: 700, fontSize: 16 }}>{call.isGroup ? call.groupName : otherPersonName}</p>
+            <p style={{ color: "rgba(255,255,255,.55)", fontSize: 12 }}>Ringing…</p>
+          </div>
+        ) : (
+          remoteEntries.map(([userId, stream]) => (
+            <RemoteVideoTile key={userId} stream={stream} name={participantsInfo?.[userId]?.name || "Participant"} videoEnabled={call.callType === "video"} />
+          ))
+        )}
+      </div>
+
+      {call.callType === "video" && !cameraOff && (
+        <video ref={localVideoRef} autoPlay muted playsInline
+          style={{ position: "absolute", bottom: 110, right: 16, width: 90, height: 130, borderRadius: 14, objectFit: "cover", border: "2px solid rgba(255,255,255,.2)" }} />
+      )}
+
+      {effectsOpen && call.callType === "video" && (
+        <VideoEffectsPanel activeEffect={activeEffect} busy={effectBusy} onChoose={chooseEffect} onClose={() => setEffectsOpen(false)} />
+      )}
+
+      <div style={{ display: "flex", justifyContent: "center", gap: 16, padding: "18px 0 30px" }}>
+        <CallBtn onClick={toggleMute} active={muted} activeBg="#E0708A" icon={muted ? MicOff : Mic} />
+        {call.callType === "video" && <CallBtn onClick={toggleCamera} active={cameraOff} activeBg="#E0708A" icon={cameraOff ? VideoOff : VideoIcon} />}
+        {call.callType === "video" && !cameraOff && (
+          <CallBtn onClick={() => setEffectsOpen((v) => !v)} active={effectsOpen || activeEffect !== "none"} activeBg="#7C6FE0" icon={Filter} />
+        )}
+        <CallBtn onClick={toggleScreenShare} active={sharingScreen} activeBg="#7C6FE0" icon={MonitorUp} />
+        <button onClick={hangUp} style={{ width: 60, height: 60, borderRadius: "50%", background: "#E0708A", display: "flex", alignItems: "center", justifyContent: "center" }}>
+          <PhoneOff size={24} color="#fff" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// Live camera filters / virtual backgrounds / face filters — see videoEffects.js.
+// Grouped into three horizontally-scrollable rows so all three effect types are always
+// reachable without a tab switch. Picking "None" (default) turns effects fully off.
+function VideoEffectsPanel({ activeEffect, busy, onChoose, onClose }) {
+  const Row = ({ label, items }) => (
+    <div style={{ marginBottom: 14 }}>
+      <p style={{ margin: "0 0 8px", fontSize: 11, fontWeight: 700, color: "rgba(255,255,255,.5)", textTransform: "uppercase" }}>{label}</p>
+      <div style={{ display: "flex", gap: 8, overflowX: "auto" }}>
+        {items.map((it) => (
+          <button key={it.id} onClick={() => onChoose(it.id)} disabled={busy} style={{
+            flexShrink: 0, padding: "8px 14px", borderRadius: 20, fontSize: 12, fontWeight: 600,
+            background: activeEffect === it.id ? "#7C6FE0" : "rgba(255,255,255,.12)", color: "#fff",
+            opacity: busy ? 0.6 : 1,
+          }}>
+            {it.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+
+  return (
+    <div style={{ position: "absolute", left: 0, right: 0, bottom: 110, background: "rgba(17,27,33,.96)", borderRadius: "18px 18px 0 0", padding: "16px 16px 6px", zIndex: 25 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
+        <p style={{ margin: 0, fontSize: 13, fontWeight: 700, color: "#fff" }}>Video effects</p>
+        <button onClick={onClose}><X size={18} color="rgba(255,255,255,.7)" /></button>
+      </div>
+      <Row label="Filters" items={FILTERS} />
+      <Row label="Background" items={BACKGROUNDS} />
+      <Row label="Face filters" items={FACE_FILTERS} />
+      {busy && <p style={{ textAlign: "center", fontSize: 11, color: "rgba(255,255,255,.5)", margin: "0 0 8px" }}>Loading effect…</p>}
+    </div>
+  );
+}
+
+function CallBtn({ onClick, active, activeBg, icon: Icon }) {
+  return (
+    <button onClick={onClick} style={{ width: 52, height: 52, borderRadius: "50%", background: active ? activeBg : "rgba(255,255,255,.14)", display: "flex", alignItems: "center", justifyContent: "center" }}>
+      <Icon size={20} color="#fff" />
+    </button>
+  );
+}
+
+function RemoteVideoTile({ stream, name, videoEnabled }) {
+  const ref = useRef(null);
+  useEffect(() => { if (ref.current) ref.current.srcObject = stream; }, [stream]);
+  return (
+    <div style={{ position: "relative", borderRadius: 14, overflow: "hidden", background: "#1a2530", display: "flex", alignItems: "center", justifyContent: "center", minHeight: 140 }}>
+      {videoEnabled ? (
+        <video ref={ref} autoPlay playsInline style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+      ) : (
+        <>
+          <audio ref={ref} autoPlay />
+          <Avatar name={name} size={60} />
+        </>
+      )}
+      <span style={{ position: "absolute", bottom: 6, left: 8, color: "#fff", fontSize: 11, fontWeight: 600, textShadow: "0 1px 3px rgba(0,0,0,.6)" }}>{name}</span>
+    </div>
+  );
+}
+
+/* ---------------- Post-call AI Summary ---------------- */
+function PostCallSummaryModal({ T, summary, onClose }) {
+  return (
+    <div style={{ position: "absolute", inset: 0, background: "rgba(0,0,0,.6)", display: "flex", alignItems: "flex-end", zIndex: 35 }} onClick={onClose}>
+      <div style={{ width: "100%", background: T.card, borderRadius: "20px 20px 0 0", padding: 20 }} onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
+          <div style={{ borderRadius: 10, padding: 6, background: violet }}><Sparkles size={14} color="#fff" /></div>
+          <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text }}>AI Call Summary</p>
+        </div>
+        <p style={{ fontSize: 13, color: T.text, lineHeight: 1.5, marginBottom: 14 }}>{summary.summary}</p>
+
+        {summary.keyPoints?.length > 0 && (
+          <>
+            <p style={{ fontSize: 11, fontWeight: 700, color: T.textMuted, marginBottom: 6 }}>KEY POINTS</p>
+            {summary.keyPoints.map((k, i) => <p key={i} style={{ fontSize: 12, color: T.text, margin: "0 0 4px" }}>• {k}</p>)}
+          </>
+        )}
+        {summary.actionItems?.length > 0 && (
+          <>
+            <p style={{ fontSize: 11, fontWeight: 700, color: T.textMuted, margin: "12px 0 6px" }}>ACTION ITEMS</p>
+            {summary.actionItems.map((k, i) => <p key={i} style={{ fontSize: 12, color: T.text, margin: "0 0 4px" }}>✓ {k}</p>)}
+          </>
+        )}
+        <button onClick={onClose} style={{ width: "100%", background: brandGradient, color: "#fff", fontWeight: 700, fontSize: 13, borderRadius: 12, padding: 12, marginTop: 16 }}>
+          Done
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- AI Voice Assistant ---------------- */
+// Uses the browser's built-in Web Speech API for voice-to-text — free, no account
+// needed, works in Chrome/Edge. Safari/Firefox support varies; TODO(you): for full
+// cross-browser + higher accuracy, swap in a server-side STT API and send audio to
+// POST /api/ai/voice/command as a transcript instead (the backend side is unchanged).
+function VoiceAssistantModal({ T, onClose, onOpenChat, onStartCall }) {
+  const [listening, setListening] = useState(false);
+  const [transcript, setTranscript] = useState("");
+  const [result, setResult] = useState(null);
+  const [supported, setSupported] = useState(true);
+  const recognitionRef = useRef(null);
+
+  useEffect(() => {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) { setSupported(false); return; }
+
+    const rec = new SpeechRecognition();
+    rec.continuous = false;
+    rec.interimResults = true;
+    rec.lang = "en-IN";
+
+    rec.onresult = (e) => {
+      const text = Array.from(e.results).map((r) => r[0].transcript).join("");
+      setTranscript(text);
+    };
+    rec.onend = () => setListening(false);
+    recognitionRef.current = rec;
+
+    return () => rec.stop();
+  }, []);
+
+  const start = () => {
+    setResult(null); setTranscript("");
+    recognitionRef.current?.start();
+    setListening(true);
+  };
+
+  const runCommand = async () => {
+    if (!transcript.trim()) return;
+    const r = await api.aiVoiceCommand(transcript.trim());
+    setResult(r);
+    if (r.intent === "open_chat" && r.success) setTimeout(() => { onOpenChat(r.chatId); onClose(); }, 800);
+    if (r.intent === "start_call" && r.success) setTimeout(() => { onStartCall(r.chatId, r.callType); onClose(); }, 800);
+  };
+
+  return (
+    <div style={{ position: "absolute", inset: 0, background: "rgba(0,0,0,.7)", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", zIndex: 40, padding: 24 }}>
+      <button onClick={onClose} style={{ position: "absolute", top: 20, right: 20 }}><X size={20} color="#fff" /></button>
+
+      {!supported ? (
+        <p style={{ color: "#fff", fontSize: 13, textAlign: "center" }}>Voice input isn't supported in this browser — try Chrome or Edge.</p>
+      ) : (
+        <>
+          <button
+            onClick={start}
+            style={{ width: 84, height: 84, borderRadius: "50%", background: listening ? "#E0708A" : violet, display: "flex", alignItems: "center", justifyContent: "center", boxShadow: listening ? "0 0 0 12px rgba(224,112,138,.2)" : "none" }}
+          >
+            <Mic size={32} color="#fff" />
+          </button>
+          <p style={{ color: "rgba(255,255,255,.7)", fontSize: 12, marginTop: 16 }}>{listening ? "Listening…" : "Tap to speak a command"}</p>
+
+          {transcript && (
+            <div style={{ marginTop: 20, width: "100%", maxWidth: 300 }}>
+              <p style={{ color: "#fff", fontSize: 14, textAlign: "center", fontStyle: "italic" }}>"{transcript}"</p>
+              {!result && (
+                <button onClick={runCommand} style={{ display: "block", margin: "12px auto 0", background: brandGradient, color: "#fff", fontWeight: 700, fontSize: 12.5, borderRadius: 10, padding: "8px 18px" }}>
+                  Run command
+                </button>
+              )}
+            </div>
+          )}
+
+          {result && (
+            <div style={{ marginTop: 16, background: "rgba(255,255,255,.1)", borderRadius: 12, padding: 12, maxWidth: 300 }}>
+              <p style={{ color: "#fff", fontSize: 12.5, margin: 0 }}>{result.message}</p>
+              {result.intent === "create_reminder" && result.draft && (
+                <button
+                  onClick={async () => { await api.aiCreateReminder({ title: result.draft.title, date: result.draft.suggestedDate, type: "general" }); onClose(); }}
+                  style={{ marginTop: 8, background: brandGradient, color: "#fff", fontWeight: 700, fontSize: 11.5, borderRadius: 8, padding: "6px 12px" }}
+                >
+                  Confirm reminder
+                </button>
+              )}
+              {result.intent === "search" && result.results?.length > 0 && (
+                <p style={{ color: "rgba(255,255,255,.6)", fontSize: 10.5, marginTop: 6 }}>Open the AI Hub → Search tab to see full results.</p>
+              )}
+            </div>
+          )}
+
+          <p style={{ color: "rgba(255,255,255,.4)", fontSize: 10, marginTop: 20, textAlign: "center", maxWidth: 260 }}>
+            Try: "open chat with Ananya", "search OTP messages", "remind me to call mom tomorrow", "call Karthik"
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
+function IncomingCallModal({ T, incoming, onAccept, onReject }) {
+  if (!incoming) return null;
+  return (
+    <div style={{ position: "absolute", inset: 0, background: "rgba(0,0,0,.75)", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", zIndex: 30 }}>
+      <Avatar name={incoming.isGroup ? incoming.groupName : incoming.fromName} size={90} />
+      <p style={{ color: "#fff", fontWeight: 700, fontSize: 17, marginTop: 14 }}>{incoming.isGroup ? incoming.groupName : incoming.fromName}</p>
+      <p style={{ color: "rgba(255,255,255,.6)", fontSize: 12.5, marginTop: 2 }}>
+        Incoming {incoming.callType === "video" ? "video" : "voice"} call{incoming.isGroup ? " (group)" : ""}…
+      </p>
+      <div style={{ display: "flex", gap: 30, marginTop: 34 }}>
+        <button onClick={onReject} style={{ width: 56, height: 56, borderRadius: "50%", background: "#E0708A", display: "flex", alignItems: "center", justifyContent: "center" }}>
+          <PhoneOff size={22} color="#fff" />
+        </button>
+        <button onClick={onAccept} style={{ width: 56, height: 56, borderRadius: "50%", background: brandGradient, display: "flex", alignItems: "center", justifyContent: "center" }}>
+          <Phone size={22} color="#fff" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Device Manager (Multi-device Login) ---------------- */
+function DeviceManagerScreen({ T, onBack }) {
+  const [devices, setDevices] = useState([]);
+  const myDeviceId = localStorage.getItem("pc_device_id");
+
+  const refresh = () => api.getDevices().then(setDevices);
+  useEffect(() => {
+    refresh();
+    const socket = getSocket();
+    const onChange = () => refresh();
+    socket?.on("devices:online-count", onChange);
+    socket?.on("security:new-device-login", onChange);
+    return () => {
+      socket?.off("devices:online-count", onChange);
+      socket?.off("security:new-device-login", onChange);
+    };
+  }, []);
+
+  const revoke = async (id) => { await api.revokeDevice(id); refresh(); };
+  const logoutOthers = async () => { await api.logoutOtherDevices(myDeviceId); refresh(); };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
+        <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text }}>Linked devices</p>
+      </div>
+      <div style={{ flex: 1, overflowY: "auto", padding: 14 }}>
+        <p style={{ fontSize: 11.5, color: T.textMuted, marginBottom: 10 }}>
+          Your account can be logged in on multiple devices at once. Remove any device you don't recognize.
+        </p>
+        {devices.length > 1 && (
+          <button onClick={logoutOthers} style={{ fontSize: 11.5, fontWeight: 700, color: "#E0708A", marginBottom: 14 }}>
+            Log out all other devices
+          </button>
+        )}
+        {devices.map((d) => (
+          <div key={d.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 0", borderBottom: `1px solid ${T.border}` }}>
+            <Laptop size={18} color={T.textMuted} />
+            <div style={{ flex: 1 }}>
+              <p style={{ margin: 0, fontSize: 13, fontWeight: 600, color: T.text }}>
+                {d.deviceName} {d.deviceId === myDeviceId && <span style={{ color: green, fontWeight: 700 }}>(this device)</span>}
+              </p>
+              <p style={{ margin: 0, fontSize: 10.5, color: T.textFaint }}>
+                Active {new Date(d.lastActiveAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}
+              </p>
+            </div>
+            {d.deviceId !== myDeviceId && (
+              <button onClick={() => revoke(d.id)} style={{ fontSize: 11, fontWeight: 700, color: "#E0708A" }}>Log out</button>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Backup & Restore (Cloud Backup Architecture) ---------------- */
+function BackupScreen({ T, onBack }) {
+  const [backups, setBackups] = useState([]);
+  const [provider, setProvider] = useState("local");
+  const [busy, setBusy] = useState(false);
+  const [restoreResult, setRestoreResult] = useState(null);
+
+  const refresh = () => api.listBackups().then(setBackups);
+  useEffect(() => {
+    refresh();
+    api.backupStatus().then((s) => setProvider(s.provider));
+  }, []);
+
+  const create = async () => { setBusy(true); await api.createBackup(); await refresh(); setBusy(false); };
+  const restore = async (id) => { const data = await api.restoreBackup(id); setRestoreResult(data); };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
+        <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text }}>Chat backup</p>
+      </div>
+      <div style={{ flex: 1, overflowY: "auto", padding: 14 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, padding: 10, borderRadius: 12, background: T.bg, marginBottom: 14 }}>
+          <Cloud size={16} color={provider === "s3" ? green : T.textMuted} />
+          <span style={{ fontSize: 12, color: T.text }}>
+            Storage: <b>{provider === "s3" ? "Cloud (S3)" : "Local disk"}</b>
+            {provider === "local" && <span style={{ color: T.textFaint }}> — set S3 env vars in backend/.env to switch</span>}
+          </span>
+        </div>
+
+        <button onClick={create} disabled={busy} style={{ width: "100%", background: brandGradient, color: "#fff", borderRadius: 12, padding: 12, fontWeight: 700, fontSize: 13.5, marginBottom: 16 }}>
+          {busy ? "Backing up…" : "Back up now"}
+        </button>
+
+        <p style={{ fontSize: 11, fontWeight: 700, color: T.textMuted, marginBottom: 8 }}>PAST BACKUPS</p>
+        {backups.length === 0 ? (
+          <p style={{ fontSize: 12, color: T.textFaint }}>No backups yet.</p>
+        ) : backups.map((b) => (
+          <div key={b.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 0", borderBottom: `1px solid ${T.border}` }}>
+            <div style={{ flex: 1 }}>
+              <p style={{ margin: 0, fontSize: 12.5, color: T.text }}>{new Date(b.createdAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</p>
+              <p style={{ margin: 0, fontSize: 10.5, color: T.textFaint }}>{(b.size / 1024).toFixed(1)} KB</p>
+            </div>
+            <button onClick={() => restore(b.id)} style={{ fontSize: 11, fontWeight: 700, color: green }}>Preview restore</button>
+          </div>
+        ))}
+
+        {restoreResult && (
+          <div style={{ marginTop: 16, padding: 12, borderRadius: 12, background: T.bg }}>
+            <p style={{ fontSize: 12, fontWeight: 700, color: T.text, marginBottom: 4 }}>Backup contents:</p>
+            <p style={{ fontSize: 11.5, color: T.textMuted }}>{restoreResult.chats?.length || 0} chats, {restoreResult.messages?.length || 0} messages</p>
+            <p style={{ fontSize: 10, color: T.textFaint, marginTop: 6 }}>
+              This is a preview — wire this into a "confirm restore" action against the live DB when you're ready to actually overwrite current data.
+            </p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- AI Assistant ---------------- */
+function AIScreen({ T, onBack, onOpenChat }) {
+  const [tab, setTab] = useState("chat");
+
+  const tabs = [
+    { id: "chat", label: "Chat" },
+    { id: "digest", label: "Digest" },
+    { id: "search", label: "Search" },
+    { id: "memory", label: "Memory" },
+    { id: "reminders", label: "Reminders" },
+  ];
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
+        <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
+        <Sparkles size={16} color={violet} />
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text }}>AI Hub</p>
+      </div>
+      <div style={{ display: "flex", gap: 6, padding: "8px 12px", overflowX: "auto", borderBottom: `1px solid ${T.border}` }}>
+        {tabs.map((t) => (
+          <button key={t.id} onClick={() => setTab(t.id)}
+            style={{ fontSize: 11, fontWeight: 700, padding: "6px 11px", borderRadius: 999, whiteSpace: "nowrap", background: tab === t.id ? violet : T.bg, color: tab === t.id ? "#fff" : T.textMuted }}>
+            {t.label}
+          </button>
+        ))}
+      </div>
+      <div style={{ flex: 1, overflow: "hidden" }}>
+        {tab === "chat" && <AIChatTab T={T} />}
+        {tab === "digest" && <AIDigestTab T={T} />}
+        {tab === "search" && <AISearchTab T={T} onOpenChat={onOpenChat} />}
+        {tab === "memory" && <AIMemoryTab T={T} />}
+        {tab === "reminders" && <AIRemindersTab T={T} />}
+      </div>
+    </div>
+  );
+}
+
+function AIChatTab({ T }) {
+  const [msgs, setMsgs] = useState([{ from: "ai", text: "Hi! Ask me anything, or use the tabs above for summaries, search, memory, and reminders." }]);
+  const [text, setText] = useState("");
+  const [thinking, setThinking] = useState(false);
+  const scrollRef = useRef(null);
+  useEffect(() => { scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" }); }, [msgs, thinking]);
+
+  const ask = async () => {
+    if (!text.trim()) return;
+    const q = text.trim();
+    setMsgs((m) => [...m, { from: "me", text: q }]);
+    setText(""); setThinking(true);
+    try { const { reply } = await api.askAI(q); setMsgs((m) => [...m, { from: "ai", text: reply }]); }
+    catch (e) { setMsgs((m) => [...m, { from: "ai", text: "Error: " + e.message }]); }
+    finally { setThinking(false); }
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+      <div ref={scrollRef} style={{ flex: 1, overflowY: "auto", padding: 14 }}>
+        {msgs.map((m, i) => (
+          <div key={i} style={{ display: "flex", justifyContent: m.from === "me" ? "flex-end" : "flex-start", marginBottom: 10 }}>
+            <div style={{ maxWidth: "80%", padding: "9px 13px", borderRadius: 14, background: m.from === "me" ? green : T.bg, color: m.from === "me" ? "#fff" : T.text }}>
+              <p style={{ margin: 0, fontSize: 13 }}>{m.text}</p>
+            </div>
+          </div>
+        ))}
+        {thinking && <p style={{ fontSize: 12, color: T.textFaint }}>AI is thinking…</p>}
+      </div>
+      <div style={{ display: "flex", gap: 8, padding: 10, borderTop: `1px solid ${T.border}` }}>
+        <input value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && ask()}
+          placeholder="Ask your AI assistant…" style={{ flex: 1, border: `1px solid ${T.border}`, borderRadius: 20, padding: "9px 14px", outline: "none", fontSize: 13.5, background: T.bg, color: T.text }} />
+        <button onClick={ask} style={{ width: 38, height: 38, borderRadius: "50%", background: violet, display: "flex", alignItems: "center", justifyContent: "center" }}>
+          <Send size={16} color="#fff" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function AIDigestTab({ T }) {
+  const [period, setPeriod] = useState("daily");
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(false);
+
+  const load = async (p) => {
+    setPeriod(p); setLoading(true);
+    try { setData(p === "daily" ? await api.aiDailySummary() : await api.aiWeeklySummary()); }
+    finally { setLoading(false); }
+  };
+  useEffect(() => { load("daily"); }, []);
+
+  return (
+    <div style={{ padding: 14, height: "100%", overflowY: "auto" }}>
+      <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
+        <button onClick={() => load("daily")} style={{ fontSize: 11.5, fontWeight: 700, padding: "6px 12px", borderRadius: 999, background: period === "daily" ? violet : T.bg, color: period === "daily" ? "#fff" : T.text }}>Daily</button>
+        <button onClick={() => load("weekly")} style={{ fontSize: 11.5, fontWeight: 700, padding: "6px 12px", borderRadius: 999, background: period === "weekly" ? violet : T.bg, color: period === "weekly" ? "#fff" : T.text }}>Weekly</button>
+      </div>
+      {loading ? <p style={{ fontSize: 12.5, color: T.textFaint }}>Loading…</p> : data && (
+        <>
+          <p style={{ fontSize: 13, color: T.text, lineHeight: 1.6, marginBottom: 14 }}>{data.summary}</p>
+          {data.chats?.map((c) => (
+            <div key={c.chatId} style={{ display: "flex", justifyContent: "space-between", padding: "8px 0", borderBottom: `1px solid ${T.border}` }}>
+              <span style={{ fontSize: 12.5, color: T.text }}>{c.label}</span>
+              <span style={{ fontSize: 11.5, color: T.textMuted }}>{c.messageCount} messages</span>
+            </div>
+          ))}
+        </>
+      )}
+    </div>
+  );
+}
+
+function AISearchTab({ T, onOpenChat }) {
+  const [query, setQuery] = useState("");
+  const [result, setResult] = useState(null);
+  const [loading, setLoading] = useState(false);
+
+  const run = async () => {
+    if (!query.trim()) return;
+    setLoading(true);
+    try { setResult(await api.aiSearch(query.trim())); } finally { setLoading(false); }
+  };
+
+  return (
+    <div style={{ padding: 14, height: "100%", display: "flex", flexDirection: "column" }}>
+      <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
+        <input value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === "Enter" && run()}
+          placeholder="Show Ravi's PDF, Find OTP messages…"
+          style={{ flex: 1, fontSize: 12.5, border: `1px solid ${T.border}`, borderRadius: 10, padding: 9, background: T.bg, color: T.text }} />
+        <button onClick={run} style={{ fontSize: 11.5, fontWeight: 700, padding: "0 14px", borderRadius: 10, background: violet, color: "#fff" }}>Search</button>
+      </div>
+      <div style={{ flex: 1, overflowY: "auto" }}>
+        {loading ? <p style={{ fontSize: 12.5, color: T.textFaint }}>Searching…</p> :
+          result && (
+            result.results.length === 0 ? <p style={{ fontSize: 12.5, color: T.textFaint }}>No results.</p> :
+            result.results.map((m) => (
+              <button key={m.id} onClick={() => onOpenChat?.(m.chatId)} style={{ width: "100%", textAlign: "left", padding: "9px 0", borderBottom: `1px solid ${T.border}` }}>
+                <p style={{ margin: 0, fontSize: 11.5, fontWeight: 700, color: T.text }}>{m.chatLabel} <span style={{ fontWeight: 400, color: T.textFaint }}>· {m.senderName}</span></p>
+                <p style={{ margin: 0, fontSize: 12, color: T.textMuted }}>{m.kind === "text" ? m.text : `[${m.kind}]`}</p>
+              </button>
+            ))
+          )}
+      </div>
+    </div>
+  );
+}
+
+function AIMemoryTab({ T }) {
+  const [question, setQuestion] = useState("");
+  const [answer, setAnswer] = useState(null);
+  const [loading, setLoading] = useState(false);
+
+  const ask = async () => {
+    if (!question.trim()) return;
+    setLoading(true);
+    try { setAnswer(await api.aiMemory(question.trim())); } finally { setLoading(false); }
+  };
+
+  return (
+    <div style={{ padding: 14, height: "100%", display: "flex", flexDirection: "column" }}>
+      <p style={{ fontSize: 11.5, color: T.textFaint, marginBottom: 10 }}>Ask about anything from your chat history — "When is my interview?", "What did Ravi send yesterday?"</p>
+      <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
+        <input value={question} onChange={(e) => setQuestion(e.target.value)} onKeyDown={(e) => e.key === "Enter" && ask()}
+          placeholder="Ask a question…" style={{ flex: 1, fontSize: 12.5, border: `1px solid ${T.border}`, borderRadius: 10, padding: 9, background: T.bg, color: T.text }} />
+        <button onClick={ask} style={{ fontSize: 11.5, fontWeight: 700, padding: "0 14px", borderRadius: 10, background: violet, color: "#fff" }}>Ask</button>
+      </div>
+      {loading ? <p style={{ fontSize: 12.5, color: T.textFaint }}>Thinking…</p> :
+        answer && (
+          <div style={{ background: T.bg, borderRadius: 12, padding: 12 }}>
+            <p style={{ fontSize: 13, color: T.text, lineHeight: 1.5, margin: 0 }}>{answer.answer}</p>
+            {answer.sources?.length > 0 && <p style={{ fontSize: 10, color: T.textFaint, marginTop: 8 }}>Based on {answer.sources.length} message(s) from {[...new Set(answer.sources.map((s) => s.chatLabel))].join(", ")}</p>}
+          </div>
+        )}
+    </div>
+  );
+}
+
+function AIRemindersTab({ T }) {
+  const [reminders, setReminders] = useState([]);
+  const refresh = () => api.aiListReminders().then(setReminders);
+  useEffect(() => { refresh(); }, []);
+  const dismiss = async (id) => { await api.aiDismissReminder(id); refresh(); };
+
+  return (
+    <div style={{ padding: 14, height: "100%", overflowY: "auto" }}>
+      {reminders.length === 0 ? (
+        <p style={{ fontSize: 12.5, color: T.textFaint }}>No reminders yet — open a chat, tap the ✨ icon, and scan for reminders.</p>
+      ) : reminders.map((r) => (
+        <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 0", borderBottom: `1px solid ${T.border}` }}>
+          <Clock size={16} color={violet} />
+          <div style={{ flex: 1 }}>
+            <p style={{ margin: 0, fontSize: 13, fontWeight: 600, color: T.text, textTransform: "capitalize" }}>{r.type}: {r.title}</p>
+            <p style={{ margin: 0, fontSize: 11, color: T.textFaint }}>{new Date(r.date).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</p>
+          </div>
+          <button onClick={() => dismiss(r.id)}><X size={14} color="#E0708A" /></button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/* ================================================================
+   V5 — COMMUNITIES
+================================================================ */
+function CommunitiesScreen({ T, onBack, onOpenCommunity }) {
+  const [tab, setTab] = useState("mine");
+  const [mine, setMine] = useState([]);
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState(null);
+  const [creating, setCreating] = useState(false);
+  const [name, setName] = useState("");
+
+  const refresh = () => api.listCommunities().then(setMine);
+  useEffect(() => { refresh(); }, []);
+
+  useEffect(() => {
+    if (tab !== "discover" || !query.trim()) { setResults(null); return; }
+    const t = setTimeout(() => api.searchCommunitiesApi(query.trim()).then((r) => setResults(r.results)), 250);
+    return () => clearTimeout(t);
+  }, [query, tab]);
+
+  const create = async () => {
+    if (!name.trim()) return;
+    const c = await api.createCommunity({ name: name.trim(), isPublic: true });
+    setName(""); setCreating(false); refresh();
+    onOpenCommunity(c.id);
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
+        <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
+        <Layers size={16} color={violet} />
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text, flex: 1 }}>Communities</p>
+        <button onClick={() => setCreating((v) => !v)}><Plus size={19} color={T.textMuted} /></button>
+      </div>
+
+      {creating && (
+        <div style={{ display: "flex", gap: 8, padding: 12, borderBottom: `1px solid ${T.border}` }}>
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Community name"
+            style={{ flex: 1, fontSize: 13, border: `1px solid ${T.border}`, borderRadius: 10, padding: 9, background: T.bg, color: T.text }} />
+          <button onClick={create} style={{ fontSize: 12, fontWeight: 700, padding: "0 14px", borderRadius: 10, background: violet, color: "#fff" }}>Create</button>
+        </div>
+      )}
+
+      <div style={{ display: "flex", gap: 6, padding: "8px 12px", borderBottom: `1px solid ${T.border}` }}>
+        {[{ id: "mine", label: "My communities" }, { id: "discover", label: "Discover" }].map((t) => (
+          <button key={t.id} onClick={() => setTab(t.id)}
+            style={{ fontSize: 11.5, fontWeight: 700, padding: "6px 12px", borderRadius: 999, background: tab === t.id ? violet : T.bg, color: tab === t.id ? "#fff" : T.text }}>
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === "discover" && (
+        <div style={{ padding: "8px 12px" }}>
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search communities"
+            style={{ width: "100%", fontSize: 12.5, border: `1px solid ${T.border}`, borderRadius: 10, padding: 9, background: T.bg, color: T.text }} />
+        </div>
+      )}
+
+      <div style={{ flex: 1, overflowY: "auto" }}>
+        {(tab === "mine" ? mine : results || []).map((c) => (
+          <button key={c.id} onClick={() => onOpenCommunity(c.id)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 12, padding: "10px 16px", borderBottom: `1px solid ${T.border}`, textAlign: "left" }}>
+            <div style={{ width: 44, height: 44, borderRadius: 14, background: "rgba(124,111,224,.15)", display: "flex", alignItems: "center", justifyContent: "center" }}>
+              <Layers size={18} color={violet} />
+            </div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <p style={{ margin: 0, fontWeight: 700, fontSize: 13.5, color: T.text }}>{c.name}</p>
+              <p style={{ margin: 0, fontSize: 11.5, color: T.textMuted }}>{c.memberCount || c.members?.length || 0} members</p>
+            </div>
+          </button>
+        ))}
+        {tab === "mine" && mine.length === 0 && <p style={{ textAlign: "center", marginTop: 30, fontSize: 12.5, color: T.textFaint }}>You haven't joined any communities yet.</p>}
+      </div>
+    </div>
+  );
+}
+
+function CommunityDetailScreen({ T, communityId, me, onBack, onOpenGroup }) {
+  const [c, setC] = useState(null);
+  const [tab, setTab] = useState("about");
+  const refresh = () => api.getCommunity(communityId).then(setC);
+  useEffect(() => { refresh(); }, [communityId]);
+  if (!c) return <div style={{ padding: 20 }}><p style={{ fontSize: 12.5, color: T.textFaint }}>Loading…</p></div>;
+
+  const isAdmin = c.myRole === "owner" || c.myRole === "admin";
+  const isMember = !!c.myRole;
+
+  const join = async () => { await api.joinCommunity(communityId); refresh(); };
+  const leave = async () => { await api.leaveCommunity(communityId); onBack(); };
+  const approve = async (uid) => { await api.approveJoinRequest(communityId, uid); refresh(); };
+  const toggleAdmin = async (uid, makeAdmin) => { await api.setCommunityAdmin(communityId, uid, makeAdmin); refresh(); };
+  const remove = async (uid) => { await api.removeCommunityMember(communityId, uid); refresh(); };
+  const ban = async (uid) => { await api.banCommunityMember(communityId, uid); refresh(); };
+  const mute = async () => { await api.muteCommunity(communityId); refresh(); };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
+        <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text, flex: 1 }}>{c.name}</p>
+        {isMember && <button onClick={mute}><Bell size={17} color={c.mutedBy?.includes(me.id) ? T.textFaint : T.textMuted} /></button>}
+      </div>
+
+      <div style={{ display: "flex", gap: 6, padding: "8px 12px", borderBottom: `1px solid ${T.border}` }}>
+        {["about", "members", ...(isAdmin ? ["requests"] : [])].map((t) => (
+          <button key={t} onClick={() => setTab(t)} style={{ fontSize: 11, fontWeight: 700, padding: "6px 11px", borderRadius: 999, textTransform: "capitalize", background: tab === t ? violet : T.bg, color: tab === t ? "#fff" : T.text }}>{t}</button>
+        ))}
+      </div>
+
+      <div style={{ flex: 1, overflowY: "auto", padding: 14 }}>
+        {tab === "about" && (
+          <>
+            <p style={{ fontSize: 12.5, color: T.text, marginBottom: 14 }}>{c.description || "No description yet."}</p>
+            <p style={{ fontSize: 11, fontWeight: 700, color: T.textMuted, marginBottom: 6 }}>GROUPS</p>
+            {(c.groups || []).map((g) => (
+              <button key={g.id} onClick={() => onOpenGroup(g.id)} style={{ width: "100%", display: "flex", justifyContent: "space-between", padding: "8px 0", borderBottom: `1px solid ${T.border}` }}>
+                <span style={{ fontSize: 12.5, color: T.text }}>{g.name}</span>
+                <span style={{ fontSize: 11, color: T.textFaint }}>{g.memberCount}</span>
+              </button>
+            ))}
+            {!isMember && <button onClick={join} style={{ width: "100%", marginTop: 16, background: brandGradient, color: "#fff", borderRadius: 12, padding: 12, fontWeight: 700, fontSize: 13.5 }}>{c.isPublic ? "Join community" : "Request to join"}</button>}
+            {isMember && c.myRole !== "owner" && <button onClick={leave} style={{ width: "100%", marginTop: 16, color: "#E0708A", fontWeight: 700, fontSize: 13 }}>Leave community</button>}
+          </>
+        )}
+        {tab === "members" && (c.members || []).map((m) => (
+          <div key={m.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 0", borderBottom: `1px solid ${T.border}` }}>
+            <Avatar name={m.name} size={36} color={m.avatarColor} />
+            <div style={{ flex: 1 }}>
+              <p style={{ margin: 0, fontSize: 13, color: T.text }}>{m.name}</p>
+              <p style={{ margin: 0, fontSize: 10.5, color: T.textFaint, textTransform: "capitalize" }}>{m.role}</p>
+            </div>
+            {isAdmin && m.role === "member" && c.myRole === "owner" && <button onClick={() => toggleAdmin(m.id, true)} style={{ fontSize: 10.5, fontWeight: 700, color: violet }}>Make admin</button>}
+            {isAdmin && m.role !== "owner" && (
+              <>
+                <button onClick={() => remove(m.id)} style={{ fontSize: 10.5, fontWeight: 700, color: T.textMuted, marginLeft: 8 }}>Remove</button>
+                <button onClick={() => ban(m.id)} style={{ fontSize: 10.5, fontWeight: 700, color: "#E0708A", marginLeft: 8 }}>Ban</button>
+              </>
+            )}
+          </div>
+        ))}
+        {tab === "requests" && (
+          (c.joinRequests || []).length === 0 ? <p style={{ fontSize: 12.5, color: T.textFaint }}>No pending requests.</p> :
+          c.joinRequests.map((uid) => (
+            <div key={uid} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 0", borderBottom: `1px solid ${T.border}` }}>
+              <p style={{ flex: 1, fontSize: 12.5, color: T.text }}>User {uid.slice(-4)}</p>
+              <button onClick={() => approve(uid)} style={{ fontSize: 11, fontWeight: 700, color: green }}>Approve</button>
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ================================================================
+   V5 — CHANNELS
+================================================================ */
+function ChannelsScreen({ T, onBack, onOpenChannel }) {
+  const [tab, setTab] = useState("mine");
+  const [mine, setMine] = useState([]);
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState(null);
+  const [creating, setCreating] = useState(false);
+  const [name, setName] = useState("");
+
+  const refresh = () => api.listChannels().then(setMine);
+  useEffect(() => { refresh(); }, []);
+  useEffect(() => {
+    if (tab !== "discover" || !query.trim()) { setResults(null); return; }
+    const t = setTimeout(() => api.searchChannelsApi(query.trim()).then((r) => setResults(r.results)), 250);
+    return () => clearTimeout(t);
+  }, [query, tab]);
+
+  const create = async () => {
+    if (!name.trim()) return;
+    const c = await api.createChannel({ name: name.trim(), isPublic: true });
+    setName(""); setCreating(false); refresh();
+    onOpenChannel(c.id);
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
+        <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
+        <Megaphone size={16} color={violet} />
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text, flex: 1 }}>Channels</p>
+        <button onClick={() => setCreating((v) => !v)}><Plus size={19} color={T.textMuted} /></button>
+      </div>
+      {creating && (
+        <div style={{ display: "flex", gap: 8, padding: 12, borderBottom: `1px solid ${T.border}` }}>
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Channel name"
+            style={{ flex: 1, fontSize: 13, border: `1px solid ${T.border}`, borderRadius: 10, padding: 9, background: T.bg, color: T.text }} />
+          <button onClick={create} style={{ fontSize: 12, fontWeight: 700, padding: "0 14px", borderRadius: 10, background: violet, color: "#fff" }}>Create</button>
+        </div>
+      )}
+      <div style={{ display: "flex", gap: 6, padding: "8px 12px", borderBottom: `1px solid ${T.border}` }}>
+        {[{ id: "mine", label: "Following" }, { id: "discover", label: "Discover" }].map((t) => (
+          <button key={t.id} onClick={() => setTab(t.id)} style={{ fontSize: 11.5, fontWeight: 700, padding: "6px 12px", borderRadius: 999, background: tab === t.id ? violet : T.bg, color: tab === t.id ? "#fff" : T.text }}>{t.label}</button>
+        ))}
+      </div>
+      {tab === "discover" && (
+        <div style={{ padding: "8px 12px" }}>
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search channels"
+            style={{ width: "100%", fontSize: 12.5, border: `1px solid ${T.border}`, borderRadius: 10, padding: 9, background: T.bg, color: T.text }} />
+        </div>
+      )}
+      <div style={{ flex: 1, overflowY: "auto" }}>
+        {(tab === "mine" ? mine : results || []).map((c) => (
+          <button key={c.id} onClick={() => onOpenChannel(c.id)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 12, padding: "10px 16px", borderBottom: `1px solid ${T.border}`, textAlign: "left" }}>
+            <div style={{ width: 44, height: 44, borderRadius: "50%", background: "rgba(37,211,102,.15)", display: "flex", alignItems: "center", justifyContent: "center" }}>
+              <Megaphone size={18} color={green} />
+            </div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <p style={{ margin: 0, fontWeight: 700, fontSize: 13.5, color: T.text, display: "flex", alignItems: "center", gap: 4 }}>{c.name}</p>
+              <p style={{ margin: 0, fontSize: 11.5, color: T.textMuted }}>{c.subscriberCount ?? c.subscribers?.length ?? 0} followers</p>
+            </div>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function ChannelDetailScreen({ T, channelId, me, onBack }) {
+  const [c, setC] = useState(null);
+  const [posts, setPosts] = useState([]);
+  const [text, setText] = useState("");
+  const [composerOpen, setComposerOpen] = useState(false);
+  const [analytics, setAnalytics] = useState(null);
+  const [showAnalytics, setShowAnalytics] = useState(false);
+
+  const refresh = async () => {
+    const detail = await api.getChannel(channelId);
+    setC(detail);
+    setPosts(await api.listChannelPosts(channelId));
+  };
+  useEffect(() => { refresh(); }, [channelId]);
+
+  if (!c) return <div style={{ padding: 20 }}><p style={{ fontSize: 12.5, color: T.textFaint }}>Loading…</p></div>;
+  const isAdmin = c.myRole === "owner" || c.myRole === "admin";
+  const isFollowing = !!c.myRole;
+
+  const toggleFollow = async () => { isFollowing ? await api.unfollowChannel(channelId) : await api.followChannel(channelId); refresh(); };
+  const post = async () => {
+    if (!text.trim()) return;
+    await api.createChannelPost(channelId, { kind: "text", text: text.trim() });
+    setText(""); setComposerOpen(false); refresh();
+  };
+  const react = async (postId) => { await api.reactToPost(postId, "❤️"); refresh(); };
+  const loadAnalytics = async () => { setAnalytics(await api.channelAnalytics(channelId)); setShowAnalytics(true); };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
+        <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text, flex: 1 }}>{c.name}</p>
+        {isAdmin && <button onClick={loadAnalytics}><BarChart2 size={17} color={T.textMuted} /></button>}
+        <button onClick={toggleFollow} style={{ fontSize: 11, fontWeight: 700, padding: "5px 11px", borderRadius: 999, background: isFollowing ? T.bg : green, color: isFollowing ? T.text : "#fff", marginLeft: 8 }}>
+          {isFollowing ? "Following" : "Follow"}
+        </button>
+      </div>
+
+      {showAnalytics && analytics && (
+        <div style={{ padding: 12, borderBottom: `1px solid ${T.border}`, display: "flex", gap: 14 }}>
+          <div><p style={{ margin: 0, fontSize: 16, fontWeight: 700, color: T.text }}>{analytics.followerCount}</p><p style={{ margin: 0, fontSize: 10, color: T.textFaint }}>Followers</p></div>
+          <div><p style={{ margin: 0, fontSize: 16, fontWeight: 700, color: T.text }}>{analytics.totalViews}</p><p style={{ margin: 0, fontSize: 10, color: T.textFaint }}>Post views</p></div>
+          <div><p style={{ margin: 0, fontSize: 16, fontWeight: 700, color: T.text }}>{analytics.totalReactions}</p><p style={{ margin: 0, fontSize: 10, color: T.textFaint }}>Reactions</p></div>
+        </div>
+      )}
+
+      {isAdmin && (
+        <div style={{ padding: 10, borderBottom: `1px solid ${T.border}` }}>
+          {composerOpen ? (
+            <>
+              <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="Write a post…" rows={3}
+                style={{ width: "100%", fontSize: 13, border: `1px solid ${T.border}`, borderRadius: 10, padding: 9, background: T.bg, color: T.text, resize: "none" }} />
+              <button onClick={post} style={{ marginTop: 6, fontSize: 11.5, fontWeight: 700, padding: "6px 14px", borderRadius: 8, background: brandGradient, color: "#fff" }}>Post</button>
+            </>
+          ) : (
+            <button onClick={() => setComposerOpen(true)} style={{ fontSize: 12, fontWeight: 700, color: violet }}>+ New post</button>
+          )}
+        </div>
+      )}
+
+      <div style={{ flex: 1, overflowY: "auto", padding: 12 }}>
+        {posts.map((p) => (
+          <div key={p.id} onLoad={() => api.viewPost(p.id)} style={{ background: T.bg, borderRadius: 14, padding: 12, marginBottom: 10 }}>
+            <p style={{ fontSize: 13, color: T.text, margin: 0, marginBottom: 8 }}>{p.text}</p>
+            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+              <button onClick={() => react(p.id)} style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 11.5, color: T.textMuted }}>
+                <Heart size={13} color="#E0708A" /> {Object.keys(p.reactions || {}).length}
+              </button>
+              <span style={{ fontSize: 11, color: T.textFaint, display: "flex", alignItems: "center", gap: 3 }}><Eye size={12} /> {p.viewedBy?.length || 0}</span>
+              <span style={{ fontSize: 11, color: T.textFaint, display: "flex", alignItems: "center", gap: 3 }}><MessageSquare size={12} /> {p.commentCount || 0}</span>
+            </div>
+          </div>
+        ))}
+        {posts.length === 0 && <p style={{ textAlign: "center", marginTop: 30, fontSize: 12.5, color: T.textFaint }}>No posts yet.</p>}
+      </div>
+    </div>
+  );
+}
+
+/* ================================================================
+   V5 — BUSINESS
+================================================================ */
+function BusinessHubScreen({ T, onBack, onOpenDashboard, onOpenProfile }) {
+  const [mine, setMine] = useState(undefined);
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState(null);
+  const [creating, setCreating] = useState(false);
+  const [name, setName] = useState("");
+  const [category, setCategory] = useState("");
+
+  useEffect(() => { api.getMyBusiness().then(setMine); }, []);
+  useEffect(() => {
+    if (!query.trim()) { setResults(null); return; }
+    const t = setTimeout(() => api.searchBusinessesApi(query.trim()).then((r) => setResults(r.results)), 250);
+    return () => clearTimeout(t);
+  }, [query]);
+
+  const create = async () => {
+    if (!name.trim()) return;
+    const b = await api.createBusiness({ name: name.trim(), category });
+    setMine(b); setCreating(false);
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
+        <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
+        <Store size={16} color={violet} />
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text }}>Business</p>
+      </div>
+
+      <div style={{ padding: 14 }}>
+        {mine === undefined ? (
+          <p style={{ fontSize: 12.5, color: T.textFaint }}>Loading…</p>
+        ) : mine ? (
+          <button onClick={() => onOpenDashboard(mine.id)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 12, padding: 14, borderRadius: 14, background: T.bg }}>
+            <Building2 size={22} color={violet} />
+            <div style={{ flex: 1, textAlign: "left" }}>
+              <p style={{ margin: 0, fontWeight: 700, fontSize: 13.5, color: T.text }}>{mine.name}</p>
+              <p style={{ margin: 0, fontSize: 11, color: T.textMuted }}>Open your business dashboard</p>
+            </div>
+            <ChevronRight size={16} color={T.textFaint} />
+          </button>
+        ) : creating ? (
+          <>
+            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Business name"
+              style={{ width: "100%", marginBottom: 8, fontSize: 13, border: `1px solid ${T.border}`, borderRadius: 10, padding: 9, background: T.bg, color: T.text }} />
+            <input value={category} onChange={(e) => setCategory(e.target.value)} placeholder="Category (e.g. Restaurant)"
+              style={{ width: "100%", marginBottom: 10, fontSize: 13, border: `1px solid ${T.border}`, borderRadius: 10, padding: 9, background: T.bg, color: T.text }} />
+            <button onClick={create} style={{ width: "100%", background: brandGradient, color: "#fff", borderRadius: 12, padding: 12, fontWeight: 700, fontSize: 13.5 }}>Create business account</button>
+          </>
+        ) : (
+          <button onClick={() => setCreating(true)} style={{ width: "100%", background: violet, color: "#fff", borderRadius: 12, padding: 12, fontWeight: 700, fontSize: 13.5 }}>
+            Convert to business account
+          </button>
+        )}
+      </div>
+
+      <div style={{ padding: "0 14px" }}>
+        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search businesses"
+          style={{ width: "100%", fontSize: 12.5, border: `1px solid ${T.border}`, borderRadius: 10, padding: 9, background: T.bg, color: T.text }} />
+      </div>
+      <div style={{ flex: 1, overflowY: "auto" }}>
+        {(results || []).map((b) => (
+          <button key={b.id} onClick={() => onOpenProfile(b.id)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 12, padding: "10px 16px", textAlign: "left" }}>
+            <div style={{ width: 40, height: 40, borderRadius: 12, background: "rgba(217,164,65,.15)", display: "flex", alignItems: "center", justifyContent: "center" }}>
+              <Store size={17} color="#D9A441" />
+            </div>
+            <div>
+              <p style={{ margin: 0, fontSize: 13, fontWeight: 700, color: T.text, display: "flex", alignItems: "center", gap: 4 }}>
+                {b.name} {b.verified && <BadgeCheck size={12} color={green} />}
+              </p>
+              <p style={{ margin: 0, fontSize: 11, color: T.textMuted }}>{b.category}</p>
+            </div>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function BusinessProfileScreen({ T, businessId, onBack, onOpenChat }) {
+  const [b, setB] = useState(null);
+  const [products, setProducts] = useState([]);
+  useEffect(() => {
+    api.getBusiness(businessId).then(setB);
+    api.listProducts(businessId).then((r) => setProducts(r.results || r));
+  }, [businessId]);
+  if (!b) return null;
+
+  const contact = async () => {
+    const { chatId } = await api.startBusinessChat(businessId);
+    onOpenChat(chatId);
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
+        <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text }}>{b.name}</p>
+        {b.verification?.status === "approved" && <BadgeCheck size={14} color={green} />}
+      </div>
+      <div style={{ flex: 1, overflowY: "auto", padding: 14 }}>
+        <p style={{ fontSize: 11, fontWeight: 700, color: violet, marginBottom: 4 }}>{b.category}</p>
+        <p style={{ fontSize: 12.5, color: T.text, marginBottom: 12 }}>{b.description}</p>
+        {b.address && <p style={{ fontSize: 11.5, color: T.textMuted, marginBottom: 4 }}>📍 {b.address}</p>}
+        {b.phone && <p style={{ fontSize: 11.5, color: T.textMuted, marginBottom: 4 }}>📞 {b.phone}</p>}
+        {b.website && <p style={{ fontSize: 11.5, color: T.textMuted, marginBottom: 12 }}>🌐 {b.website}</p>}
+
+        <button onClick={contact} style={{ width: "100%", background: brandGradient, color: "#fff", borderRadius: 12, padding: 12, fontWeight: 700, fontSize: 13, marginBottom: 16 }}>
+          Contact business
+        </button>
+
+        <p style={{ fontSize: 11, fontWeight: 700, color: T.textMuted, marginBottom: 8 }}>CATALOG</p>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+          {products.map((p) => (
+            <div key={p.id} style={{ background: T.bg, borderRadius: 12, padding: 10 }}>
+              <div style={{ height: 60, borderRadius: 8, background: "rgba(217,164,65,.12)", display: "flex", alignItems: "center", justifyContent: "center", marginBottom: 6 }}>
+                <ShoppingBag size={18} color="#D9A441" />
+              </div>
+              <p style={{ margin: 0, fontSize: 11.5, fontWeight: 600, color: T.text }}>{p.name}</p>
+              <p style={{ margin: 0, fontSize: 11, fontWeight: 700, color: green }}>₹{p.price}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function BusinessDashboardScreen({ T, businessId, onBack }) {
+  const [tab, setTab] = useState("profile");
+  const [b, setB] = useState(null);
+  const [products, setProducts] = useState([]);
+  const [conversations, setConversations] = useState([]);
+  const [newProduct, setNewProduct] = useState({ name: "", price: "", category: "" });
+
+  const refresh = async () => {
+    const biz = await api.getBusiness(businessId); setB(biz);
+    setProducts((await api.listProducts(businessId)).results || []);
+    setConversations(await api.listConversations(businessId));
+  };
+  useEffect(() => { refresh(); }, [businessId]);
+  if (!b) return null;
+
+  const addProduct = async () => {
+    if (!newProduct.name || !newProduct.price) return;
+    await api.addProduct(businessId, { ...newProduct, price: Number(newProduct.price) });
+    setNewProduct({ name: "", price: "", category: "" });
+    refresh();
+  };
+  const requestVerify = async () => { await api.requestVerification(businessId); refresh(); };
+  const setStatus = async (convId, status) => { await api.setConversationStatus(businessId, convId, status); refresh(); };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
+        <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text }}>{b.name} — Dashboard</p>
+      </div>
+      <div style={{ display: "flex", gap: 6, padding: "8px 12px", borderBottom: `1px solid ${T.border}`, overflowX: "auto" }}>
+        {["profile", "catalog", "customers", "payments"].map((t) => (
+          <button key={t} onClick={() => setTab(t)} style={{ fontSize: 11, fontWeight: 700, padding: "6px 11px", borderRadius: 999, textTransform: "capitalize", background: tab === t ? violet : T.bg, color: tab === t ? "#fff" : T.text, whiteSpace: "nowrap" }}>{t}</button>
+        ))}
+      </div>
+
+      <div style={{ flex: 1, overflowY: "auto", padding: 14 }}>
+        {tab === "profile" && (
+          <>
+            <p style={{ fontSize: 11, fontWeight: 700, color: T.textMuted, marginBottom: 6 }}>VERIFICATION</p>
+            <p style={{ fontSize: 12.5, color: T.text, marginBottom: 8, textTransform: "capitalize" }}>Status: {b.verification.status}</p>
+            {b.verification.status === "none" && <button onClick={requestVerify} style={{ fontSize: 11.5, fontWeight: 700, color: violet, marginBottom: 16 }}>Request verification</button>}
+          </>
+        )}
+        {tab === "catalog" && (
+          <>
+            <div style={{ display: "flex", gap: 6, marginBottom: 12 }}>
+              <input value={newProduct.name} onChange={(e) => setNewProduct((p) => ({ ...p, name: e.target.value }))} placeholder="Product name"
+                style={{ flex: 1, fontSize: 12, border: `1px solid ${T.border}`, borderRadius: 8, padding: 8, background: T.bg, color: T.text }} />
+              <input value={newProduct.price} onChange={(e) => setNewProduct((p) => ({ ...p, price: e.target.value }))} placeholder="₹" type="number"
+                style={{ width: 70, fontSize: 12, border: `1px solid ${T.border}`, borderRadius: 8, padding: 8, background: T.bg, color: T.text }} />
+              <button onClick={addProduct} style={{ fontSize: 11, fontWeight: 700, padding: "0 12px", borderRadius: 8, background: brandGradient, color: "#fff" }}>Add</button>
+            </div>
+            {products.map((p) => (
+              <div key={p.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 0", borderBottom: `1px solid ${T.border}` }}>
+                <div style={{ flex: 1 }}>
+                  <p style={{ margin: 0, fontSize: 13, color: T.text }}>{p.name}</p>
+                  <p style={{ margin: 0, fontSize: 11, color: green, fontWeight: 700 }}>₹{p.price}</p>
+                </div>
+                <button onClick={async () => { await api.deleteProduct(p.id); refresh(); }}><Trash2 size={14} color="#E0708A" /></button>
+              </div>
+            ))}
+          </>
+        )}
+        {tab === "customers" && (
+          conversations.length === 0 ? <p style={{ fontSize: 12.5, color: T.textFaint }}>No customer conversations yet.</p> :
+          conversations.map((conv) => (
+            <div key={conv.id} style={{ padding: "10px 0", borderBottom: `1px solid ${T.border}` }}>
+              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
+                <p style={{ margin: 0, fontSize: 12.5, fontWeight: 700, color: T.text }}>{conv.customerName || `Customer ${conv.customerUserId?.slice(-4)}`}</p>
+                <span style={{ fontSize: 10, fontWeight: 700, textTransform: "capitalize", color: conv.status === "open" ? green : conv.status === "pending" ? "#D9A441" : T.textFaint }}>{conv.status}</span>
+              </div>
+              <div style={{ display: "flex", gap: 6 }}>
+                {["open", "pending", "resolved"].map((s) => (
+                  <button key={s} onClick={() => setStatus(conv.id, s)} style={{ fontSize: 10, fontWeight: 700, padding: "4px 9px", borderRadius: 999, background: conv.status === s ? violet : T.bg, color: conv.status === s ? "#fff" : T.text, textTransform: "capitalize" }}>{s}</button>
+                ))}
+              </div>
+            </div>
+          ))
+        )}
+        {tab === "payments" && <BusinessPaymentsPanel T={T} businessId={businessId} />}
+      </div>
+    </div>
+  );
+}
+
+/* ================================================================
+   V5 — EVENTS
+================================================================ */
+function EventsScreen({ T, onBack }) {
+  const [events, setEvents] = useState([]);
+  const [creating, setCreating] = useState(false);
+  const [form, setForm] = useState({ title: "", date: "", startTime: "", location: "", isOnline: false });
+
+  const refresh = () => api.listEvents().then(setEvents);
+  useEffect(() => {
+    refresh();
+    return subscribeCollection(["events"], () => refresh());
+  }, []);
+
+  const create = async () => {
+    if (!form.title.trim() || !form.date) return;
+    await api.createEvent(form);
+    setForm({ title: "", date: "", startTime: "", location: "", isOnline: false });
+    setCreating(false); refresh();
+  };
+  const rsvp = async (id, response) => { await api.rsvpEvent(id, response); refresh(); };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
+        <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
+        <CalendarDays size={16} color={violet} />
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text, flex: 1 }}>Events</p>
+        <button onClick={() => setCreating((v) => !v)}><Plus size={19} color={T.textMuted} /></button>
+      </div>
+
+      {creating && (
+        <div style={{ padding: 12, borderBottom: `1px solid ${T.border}` }}>
+          <input value={form.title} onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))} placeholder="Event title"
+            style={{ width: "100%", marginBottom: 6, fontSize: 13, border: `1px solid ${T.border}`, borderRadius: 8, padding: 8, background: T.bg, color: T.text }} />
+          <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
+            <input type="date" value={form.date} onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))}
+              style={{ flex: 1, fontSize: 12, border: `1px solid ${T.border}`, borderRadius: 8, padding: 8, background: T.bg, color: T.text }} />
+            <input type="time" value={form.startTime} onChange={(e) => setForm((f) => ({ ...f, startTime: e.target.value }))}
+              style={{ flex: 1, fontSize: 12, border: `1px solid ${T.border}`, borderRadius: 8, padding: 8, background: T.bg, color: T.text }} />
+          </div>
+          <input value={form.location} onChange={(e) => setForm((f) => ({ ...f, location: e.target.value }))} placeholder="Location (or leave blank if online)"
+            style={{ width: "100%", marginBottom: 8, fontSize: 12.5, border: `1px solid ${T.border}`, borderRadius: 8, padding: 8, background: T.bg, color: T.text }} />
+          <button onClick={create} style={{ fontSize: 12, fontWeight: 700, padding: "8px 16px", borderRadius: 8, background: brandGradient, color: "#fff" }}>Create event</button>
+        </div>
+      )}
+
+      <div style={{ flex: 1, overflowY: "auto", padding: 12 }}>
+        {events.map((e) => (
+          <div key={e.id} style={{ background: T.bg, borderRadius: 14, padding: 12, marginBottom: 10 }}>
+            <p style={{ margin: 0, fontWeight: 700, fontSize: 13.5, color: T.text }}>{e.title}</p>
+            <p style={{ margin: "2px 0 8px", fontSize: 11.5, color: T.textMuted }}>{e.date} {e.startTime && `· ${e.startTime}`} {e.location && `· ${e.location}`}</p>
+            <div style={{ display: "flex", gap: 6 }}>
+              {["accept", "maybe", "decline"].map((r) => (
+                <button key={r} onClick={() => rsvp(e.id, r)} style={{ fontSize: 10.5, fontWeight: 700, padding: "5px 11px", borderRadius: 999, textTransform: "capitalize", background: e.myResponse === r ? green : T.card, color: e.myResponse === r ? "#fff" : T.text }}>{r}</button>
+              ))}
+            </div>
+          </div>
+        ))}
+        {events.length === 0 && <p style={{ textAlign: "center", marginTop: 30, fontSize: 12.5, color: T.textFaint }}>No events yet.</p>}
+      </div>
+    </div>
+  );
+}
+
+/* ================================================================
+   V5 — NOTIFICATIONS
+================================================================ */
+function NotificationsScreen({ T, onBack }) {
+  const [list, setList] = useState([]);
+  const refresh = () => api.listNotifications().then(setList);
+  useEffect(() => {
+    refresh();
+    const socket = getSocket();
+    const onNotif = (n) => setList((prev) => (prev.some((x) => x.id === n.id) ? prev : [n, ...prev]));
+    socket?.on("notification:new", onNotif);
+    const unsubDb = subscribeCollection(["notifications"], () => refresh());
+    return () => { socket?.off("notification:new", onNotif); unsubDb(); };
+  }, []);
+  const markAll = async () => { await api.markAllNotificationsRead(); refresh(); };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
+        <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text, flex: 1 }}>Notifications</p>
+        <button onClick={markAll} style={{ fontSize: 11, fontWeight: 700, color: violet }}>Mark all read</button>
+      </div>
+      <div style={{ flex: 1, overflowY: "auto" }}>
+        {list.map((n) => (
+          <button key={n.id} onClick={() => api.markNotificationRead(n.id).then(refresh)} style={{ width: "100%", display: "flex", gap: 10, padding: "12px 16px", borderBottom: `1px solid ${T.border}`, background: n.read ? "transparent" : (T.bg), textAlign: "left" }}>
+            <div style={{ width: 8, height: 8, borderRadius: "50%", background: n.read ? "transparent" : green, marginTop: 5, flexShrink: 0 }} />
+            <div style={{ flex: 1 }}>
+              <p style={{ margin: 0, fontSize: 12.5, fontWeight: 700, color: T.text }}>{n.title}</p>
+              <p style={{ margin: 0, fontSize: 11.5, color: T.textMuted }}>{n.body}</p>
+              <p style={{ margin: "2px 0 0", fontSize: 10, color: T.textFaint }}>{new Date(n.createdAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</p>
+            </div>
+          </button>
+        ))}
+        {list.length === 0 && <p style={{ textAlign: "center", marginTop: 30, fontSize: 12.5, color: T.textFaint }}>No notifications yet.</p>}
+      </div>
+    </div>
+  );
+}
+
+/* ================================================================
+   V5 — GLOBAL SEARCH
+================================================================ */
+function GlobalSearchScreen({ T, onBack, onOpenCommunity, onOpenChannel, onOpenBusiness }) {
+  const [q, setQ] = useState("");
+  const [r, setR] = useState(null);
+  useEffect(() => {
+    if (!q.trim()) { setR(null); return; }
+    const t = setTimeout(() => api.globalSearch(q.trim()).then(setR), 250);
+    return () => clearTimeout(t);
+  }, [q]);
+
+  const Section = ({ title, items, onClick, render }) => items?.length > 0 && (
+    <>
+      <p style={{ fontSize: 11, fontWeight: 700, color: T.textMuted, margin: "14px 0 6px" }}>{title.toUpperCase()}</p>
+      {items.map((item) => (
+        <button key={item.id} onClick={() => onClick(item.id)} style={{ width: "100%", textAlign: "left", padding: "8px 0", borderBottom: `1px solid ${T.border}` }}>
+          {render(item)}
+        </button>
+      ))}
+    </>
+  );
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
+        <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
+        <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search everything…"
+          style={{ flex: 1, fontSize: 13.5, border: "none", outline: "none", background: "transparent", color: T.text }} />
+      </div>
+      <div style={{ flex: 1, overflowY: "auto", padding: "0 16px" }}>
+        {r && (
+          <>
+            <Section title="Communities" items={r.communities?.results} onClick={onOpenCommunity} render={(c) => <span style={{ fontSize: 12.5, color: T.text }}>{c.name}</span>} />
+            <Section title="Channels" items={r.channels?.results} onClick={onOpenChannel} render={(c) => <span style={{ fontSize: 12.5, color: T.text }}>{c.name}</span>} />
+            <Section title="Businesses" items={r.businesses?.results} onClick={onOpenBusiness} render={(b) => <span style={{ fontSize: 12.5, color: T.text }}>{b.name}</span>} />
+            <Section title="Users" items={r.users} onClick={() => {}} render={(u) => <span style={{ fontSize: 12.5, color: T.text }}>{u.name}</span>} />
+            {!r.communities?.results?.length && !r.channels?.results?.length && !r.businesses?.results?.length && !r.users?.length && q.trim() && (
+              <p style={{ textAlign: "center", marginTop: 30, fontSize: 12.5, color: T.textFaint }}>No results.</p>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ================================================================
+   V6 — PAYMENTS
+================================================================ */
+const gold = "#D9A441";
+
+function TestModeBadge({ T, info }) {
+  if (!info?.testMode) return null;
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 12px", background: "rgba(217,164,65,.12)", borderBottom: `1px solid ${T.border}` }}>
+      <AlertTriangle size={12} color={gold} />
+      <span style={{ fontSize: 10.5, fontWeight: 700, color: gold }}>
+        TEST MODE — no real money moves. Provider: {info.provider}
+      </span>
+    </div>
+  );
+}
+
+function StatusPill({ status }) {
+  const map = {
+    pending: ["#8696A0", "rgba(134,150,160,.15)"], processing: [violet, "rgba(124,111,224,.15)"],
+    successful: [green, "rgba(37,211,102,.15)"], failed: ["#E0708A", "rgba(224,112,138,.15)"],
+    cancelled: ["#8696A0", "rgba(134,150,160,.15)"], refunded: [gold, "rgba(217,164,65,.15)"],
+    paid: [green, "rgba(37,211,102,.15)"], expired: ["#8696A0", "rgba(134,150,160,.15)"],
+    rejected: ["#E0708A", "rgba(224,112,138,.15)"],
+  };
+  const [color, bg] = map[status] || map.pending;
+  return <span style={{ fontSize: 9.5, fontWeight: 700, padding: "3px 9px", borderRadius: 999, background: bg, color, textTransform: "capitalize" }}>{status}</span>;
+}
+
+function PaymentsHomeScreen({ T, onBack, onNav }) {
+  const [info, setInfo] = useState(null);
+  const [recent, setRecent] = useState([]);
+  useEffect(() => {
+    api.paymentProviderInfo().then(setInfo);
+    api.listTransactions({ limit: 8 }).then((r) => setRecent(r.results));
+  }, []);
+
+  const actions = [
+    { icon: ArrowUpRight, label: "Send", screen: "sendMoney" },
+    { icon: ArrowDownLeft, label: "Receive", screen: "receiveMoney" },
+    { icon: ScanLine, label: "Scan QR", screen: "scanQR" },
+    { icon: Users2, label: "Split bill", screen: "splitBills" },
+    { icon: Receipt, label: "Requests", screen: "paymentRequests" },
+    { icon: History, label: "History", screen: "transactionHistory" },
+  ];
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
+        <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
+        <Wallet size={16} color={gold} />
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text }}>Payments</p>
+      </div>
+      <TestModeBadge T={T} info={info} />
+
+      <div style={{ padding: 16 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 10 }}>
+          {actions.map((a) => (
+            <button key={a.label} onClick={() => onNav(a.screen)} style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 6, padding: "14px 4px", borderRadius: 14, background: T.bg }}>
+              <a.icon size={20} color={gold} />
+              <span style={{ fontSize: 10.5, fontWeight: 600, color: T.text }}>{a.label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div style={{ flex: 1, overflowY: "auto", padding: "0 16px" }}>
+        <p style={{ fontSize: 11, fontWeight: 700, color: T.textMuted, marginBottom: 8 }}>RECENT ACTIVITY</p>
+        {recent.map((t) => (
+          <div key={t.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 0", borderBottom: `1px solid ${T.border}` }}>
+            <div style={{ width: 34, height: 34, borderRadius: "50%", background: t.type === "send" ? "rgba(224,112,138,.12)" : "rgba(37,211,102,.12)", display: "flex", alignItems: "center", justifyContent: "center" }}>
+              {t.type === "send" ? <ArrowUpRight size={15} color="#E0708A" /> : <ArrowDownLeft size={15} color={green} />}
+            </div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <p style={{ margin: 0, fontSize: 12.5, color: T.text }}>{t.note || t.type}</p>
+              <p style={{ margin: 0, fontSize: 10.5, color: T.textFaint }}>{new Date(t.createdAt).toLocaleDateString()}</p>
+            </div>
+            <span style={{ fontSize: 13, fontWeight: 700, color: T.text }}>₹{t.amount}</span>
+            <StatusPill status={t.status} />
+          </div>
+        ))}
+        {recent.length === 0 && <p style={{ textAlign: "center", marginTop: 20, fontSize: 12, color: T.textFaint }}>No transactions yet.</p>}
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Send Money (select -> amount -> review -> processing -> result) ---------------- */
+function SendMoneyScreen({ T, onBack, prefill }) {
+  const [step, setStep] = useState(prefill?.userId ? "amount" : "recipient");
+  const [users, setUsers] = useState([]);
+  const [recipient, setRecipient] = useState(prefill?.userId ? { id: prefill.userId, name: prefill.name } : null);
+  const [amount, setAmount] = useState(prefill?.amount ? String(prefill.amount) : "");
+  const [note, setNote] = useState(prefill?.note || "");
+  const [simulateOutcome, setSimulateOutcome] = useState("success");
+  const [txn, setTxn] = useState(null);
+  const [error, setError] = useState("");
+  const idemRef = useRef(crypto.randomUUID());
+
+  useEffect(() => { if (step === "recipient") api.listUsers().then(setUsers); }, [step]);
+
+  const send = async () => {
+    setStep("processing"); setError("");
+    try {
+      const { transaction } = prefill?.requestId
+        ? await api.payPaymentRequest(prefill.requestId, { idempotencyKey: idemRef.current, simulateOutcome })
+        : await api.sendMoney({ receiverId: recipient.id, amount: Number(amount), note, idempotencyKey: idemRef.current, simulateOutcome });
+      setTxn(transaction);
+      poll(transaction.id);
+    } catch (e) { setError(e.message); setStep("failed"); }
+  };
+
+  const poll = (transactionId) => {
+    const interval = setInterval(async () => {
+      const t = await api.getPaymentStatus(transactionId).catch(() => null);
+      if (!t) return;
+      if (t.status === "successful") { clearInterval(interval); setTxn(t); setStep("success"); }
+      else if (["failed", "cancelled"].includes(t.status)) { clearInterval(interval); setTxn(t); setStep("failed"); }
+    }, 1000);
+    setTimeout(() => clearInterval(interval), 30000); // safety timeout
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
+        <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text }}>Send money</p>
+      </div>
+
+      {step === "recipient" && (
+        <div style={{ flex: 1, overflowY: "auto" }}>
+          {users.map((u) => (
+            <button key={u.id} onClick={() => { setRecipient(u); setStep("amount"); }} style={{ width: "100%", display: "flex", alignItems: "center", gap: 10, padding: "10px 16px", textAlign: "left" }}>
+              <Avatar name={u.name} size={38} color={u.avatarColor} />
+              <span style={{ fontSize: 13, color: T.text }}>{u.name}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {step === "amount" && recipient && (
+        <div style={{ padding: 20 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 20 }}>
+            <Avatar name={recipient.name} size={34} />
+            <span style={{ fontSize: 13, fontWeight: 700, color: T.text }}>To {recipient.name}</span>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 4, marginBottom: 20 }}>
+            <span style={{ fontSize: 28, fontWeight: 700, color: T.text }}>₹</span>
+            <input autoFocus type="number" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0"
+              style={{ fontSize: 34, fontWeight: 700, border: "none", outline: "none", background: "transparent", color: T.text, width: 160 }} />
+          </div>
+          <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Add a note (optional)"
+            style={{ width: "100%", fontSize: 13, border: `1px solid ${T.border}`, borderRadius: 12, padding: 10, marginBottom: 16, background: T.bg, color: T.text }} />
+          <button onClick={() => setStep("review")} disabled={!amount || Number(amount) <= 0}
+            style={{ width: "100%", background: Number(amount) > 0 ? green : T.border, color: "#fff", borderRadius: 12, padding: 13, fontWeight: 700, fontSize: 14 }}>
+            Review
+          </button>
+        </div>
+      )}
+
+      {step === "review" && (
+        <div style={{ padding: 20 }}>
+          <div style={{ background: T.bg, borderRadius: 16, padding: 18, marginBottom: 16, textAlign: "center" }}>
+            <p style={{ fontSize: 11, color: T.textMuted, margin: 0 }}>Sending to</p>
+            <p style={{ fontSize: 16, fontWeight: 700, color: T.text, margin: "4px 0 12px" }}>{recipient.name}</p>
+            <p style={{ fontSize: 30, fontWeight: 700, color: T.text, margin: 0 }}>₹{amount}</p>
+            {note && <p style={{ fontSize: 12, color: T.textMuted, marginTop: 6 }}>"{note}"</p>}
+          </div>
+
+          <p style={{ fontSize: 10.5, fontWeight: 700, color: T.textFaint, marginBottom: 6 }}>TEST MODE — SIMULATE OUTCOME</p>
+          <div style={{ display: "flex", gap: 6, marginBottom: 20, flexWrap: "wrap" }}>
+            {["success", "failure", "cancelled", "pending"].map((o) => (
+              <button key={o} onClick={() => setSimulateOutcome(o)} style={{ fontSize: 10.5, fontWeight: 700, padding: "5px 10px", borderRadius: 999, textTransform: "capitalize", background: simulateOutcome === o ? violet : T.bg, color: simulateOutcome === o ? "#fff" : T.text }}>{o}</button>
+            ))}
+          </div>
+
+          <button onClick={send} style={{ width: "100%", background: brandGradient, color: "#fff", borderRadius: 12, padding: 13, fontWeight: 700, fontSize: 14 }}>
+            Confirm & Pay
+          </button>
+        </div>
+      )}
+
+      {step === "processing" && (
+        <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 14 }}>
+          <Loader2 size={40} color={violet} className="spin" style={{ animation: "spin 1s linear infinite" }} />
+          <p style={{ fontSize: 13, color: T.textMuted }}>Processing payment…</p>
+          <style>{"@keyframes spin { to { transform: rotate(360deg); } }"}</style>
+        </div>
+      )}
+
+      {step === "success" && (
+        <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 12, padding: 20 }}>
+          <CheckCircle2 size={56} color={green} />
+          <p style={{ fontSize: 18, fontWeight: 700, color: T.text }}>Payment successful</p>
+          <p style={{ fontSize: 24, fontWeight: 700, color: T.text }}>₹{txn?.amount}</p>
+          <p style={{ fontSize: 12, color: T.textFaint }}>to {recipient?.name}</p>
+          <button onClick={onBack} style={{ marginTop: 16, background: brandGradient, color: "#fff", borderRadius: 12, padding: "10px 24px", fontWeight: 700, fontSize: 13 }}>Done</button>
+        </div>
+      )}
+
+      {step === "failed" && (
+        <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 12, padding: 20 }}>
+          <XCircle size={56} color="#E0708A" />
+          <p style={{ fontSize: 18, fontWeight: 700, color: T.text }}>Payment {txn?.status || "failed"}</p>
+          {error && <p style={{ fontSize: 12, color: T.textFaint }}>{error}</p>}
+          <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
+            <button onClick={() => setStep("review")} style={{ background: violet, color: "#fff", borderRadius: 12, padding: "10px 20px", fontWeight: 700, fontSize: 13 }}>Try again</button>
+            <button onClick={onBack} style={{ background: T.bg, color: T.text, borderRadius: 12, padding: "10px 20px", fontWeight: 700, fontSize: 13 }}>Cancel</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ---------------- Receive Money / My QR ---------------- */
+function ReceiveMoneyScreen({ T, onBack }) {
+  const [qr, setQr] = useState(null);
+  const [canvasDataUrl, setCanvasDataUrl] = useState(null);
+  const [amount, setAmount] = useState("");
+  const [note, setNote] = useState("");
+
+  const loadPersonal = async () => {
+    const r = await api.getMyQR();
+    setQr(r);
+    setCanvasDataUrl(await QRCode.toDataURL(r.payload, { width: 220, margin: 1 }));
+  };
+  useEffect(() => { loadPersonal(); }, []);
+
+  const generateWithAmount = async () => {
+    const r = await api.getRequestQR(amount || null, note);
+    setQr(r);
+    setCanvasDataUrl(await QRCode.toDataURL(r.payload, { width: 220, margin: 1 }));
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
+        <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text }}>Receive money</p>
+      </div>
+      <div style={{ flex: 1, overflowY: "auto", padding: 20, display: "flex", flexDirection: "column", alignItems: "center" }}>
+        {canvasDataUrl && (
+          <div style={{ background: "#fff", padding: 16, borderRadius: 20, marginBottom: 14 }}>
+            <img src={canvasDataUrl} alt="Payment QR" width={220} height={220} />
+          </div>
+        )}
+        <p style={{ fontSize: 14, fontWeight: 700, color: T.text }}>{qr?.displayName}</p>
+        <p style={{ fontSize: 11, color: T.textFaint, marginBottom: 20 }}>Scan to pay {amount ? `₹${amount}` : "any amount"}</p>
+
+        <div style={{ width: "100%", maxWidth: 280 }}>
+          <input type="number" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="Set a fixed amount (optional)"
+            style={{ width: "100%", fontSize: 13, border: `1px solid ${T.border}`, borderRadius: 10, padding: 9, marginBottom: 8, background: T.bg, color: T.text }} />
+          <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note (optional)"
+            style={{ width: "100%", fontSize: 13, border: `1px solid ${T.border}`, borderRadius: 10, padding: 9, marginBottom: 10, background: T.bg, color: T.text }} />
+          <button onClick={generateWithAmount} style={{ width: "100%", background: gold, color: "#fff", borderRadius: 10, padding: 10, fontWeight: 700, fontSize: 12.5 }}>
+            Update QR
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Scan QR ---------------- */
+function ScanQRScreen({ T, onBack, onResolved }) {
+  const videoRef = useRef(null);
+  const canvasRef = useRef(null);
+  const [error, setError] = useState("");
+  const [manual, setManual] = useState("");
+  const [scanning, setScanning] = useState(true);
+
+  useEffect(() => {
+    let stream;
+    let raf;
+    (async () => {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play();
+        const tick = () => {
+          if (!scanning || !videoRef.current || videoRef.current.readyState !== videoRef.current.HAVE_ENOUGH_DATA) {
+            raf = requestAnimationFrame(tick); return;
+          }
+          const canvas = canvasRef.current;
+          canvas.width = videoRef.current.videoWidth; canvas.height = videoRef.current.videoHeight;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
+          const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          const code = jsQR(imageData.data, imageData.width, imageData.height);
+          if (code) { setScanning(false); handleDecoded(code.data); }
+          else raf = requestAnimationFrame(tick);
+        };
+        raf = requestAnimationFrame(tick);
+      } catch (e) {
+        setError("Camera access unavailable — use manual entry below.");
+      }
+    })();
+    return () => { stream?.getTracks().forEach((t) => t.stop()); cancelAnimationFrame(raf); };
+  }, []);
+
+  const handleDecoded = async (payload) => {
+    try {
+      const resolved = await api.decodeQR(payload);
+      onResolved(resolved);
+    } catch (e) {
+      setError(e.message);
+      setTimeout(() => setScanning(true), 1500);
+    }
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: "#000" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px" }}>
+        <button onClick={onBack}><ChevronLeft size={20} color="#fff" /></button>
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: "#fff" }}>Scan QR</p>
+      </div>
+      <div style={{ flex: 1, position: "relative", display: "flex", alignItems: "center", justifyContent: "center" }}>
+        <video ref={videoRef} playsInline muted style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+        <canvas ref={canvasRef} style={{ display: "none" }} />
+        <div style={{ position: "absolute", width: 220, height: 220, border: "3px solid #fff", borderRadius: 16 }} />
+      </div>
+      {error && <p style={{ color: "#E0708A", fontSize: 12, textAlign: "center", padding: 10 }}>{error}</p>}
+      <div style={{ padding: 14, display: "flex", gap: 8 }}>
+        <input value={manual} onChange={(e) => setManual(e.target.value)} placeholder="Or paste QR payload manually"
+          style={{ flex: 1, fontSize: 12, border: "1px solid #333", borderRadius: 10, padding: 9, background: "#111", color: "#fff" }} />
+        <button onClick={() => handleDecoded(manual)} style={{ fontSize: 11.5, fontWeight: 700, padding: "0 14px", borderRadius: 10, background: brandGradient, color: "#fff" }}>Go</button>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Transaction History / Detail ---------------- */
+function TransactionHistoryScreen({ T, onBack, onOpenDetail }) {
+  const [items, setItems] = useState([]);
+  const [status, setStatus] = useState("");
+  const [q, setQ] = useState("");
+
+  const refresh = () => api.listTransactions({ status, q }).then((r) => setItems(r.results));
+  useEffect(() => { refresh(); }, [status]);
+  useEffect(() => { const t = setTimeout(refresh, 300); return () => clearTimeout(t); }, [q]);
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
+        <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text }}>Transaction history</p>
+      </div>
+      <div style={{ padding: "10px 14px" }}>
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by note or reference"
+          style={{ width: "100%", fontSize: 12.5, border: `1px solid ${T.border}`, borderRadius: 10, padding: 9, background: T.bg, color: T.text, marginBottom: 8 }} />
+        <div style={{ display: "flex", gap: 6, overflowX: "auto" }}>
+          {["", "pending", "processing", "successful", "failed", "refunded"].map((s) => (
+            <button key={s} onClick={() => setStatus(s)} style={{ fontSize: 10.5, fontWeight: 700, padding: "5px 10px", borderRadius: 999, whiteSpace: "nowrap", textTransform: "capitalize", background: status === s ? violet : T.bg, color: status === s ? "#fff" : T.text }}>{s || "All"}</button>
+          ))}
+        </div>
+      </div>
+      <div style={{ flex: 1, overflowY: "auto", padding: "0 14px" }}>
+        {items.map((t) => (
+          <button key={t.id} onClick={() => onOpenDetail(t.id)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 10, padding: "10px 0", borderBottom: `1px solid ${T.border}`, textAlign: "left" }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <p style={{ margin: 0, fontSize: 12.5, fontWeight: 600, color: T.text }}>{t.note || t.type}</p>
+              <p style={{ margin: 0, fontSize: 10.5, color: T.textFaint }}>{new Date(t.createdAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</p>
+            </div>
+            <span style={{ fontSize: 13, fontWeight: 700, color: T.text }}>₹{t.amount}</span>
+            <StatusPill status={t.status} />
+          </button>
+        ))}
+        {items.length === 0 && <p style={{ textAlign: "center", marginTop: 30, fontSize: 12.5, color: T.textFaint }}>No transactions found.</p>}
+      </div>
+    </div>
+  );
+}
+
+function TransactionDetailScreen({ T, transactionId, me, onBack }) {
+  const [t, setT] = useState(null);
+  const [refunding, setRefunding] = useState(false);
+  const refresh = () => api.getTransactionDetail(transactionId).then(setT);
+  useEffect(() => { refresh(); }, [transactionId]);
+  if (!t) return null;
+
+  const canRefund = t.status === "successful" && t.receiverId === me.id;
+  const doRefund = async () => {
+    setRefunding(true);
+    await api.requestRefund(transactionId, { reason: "Requested by receiver" });
+    setRefunding(false);
+    refresh();
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
+        <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text }}>Transaction details</p>
+      </div>
+      <div style={{ flex: 1, overflowY: "auto", padding: 20 }}>
+        <div style={{ textAlign: "center", marginBottom: 20 }}>
+          <p style={{ fontSize: 30, fontWeight: 700, color: T.text, margin: 0 }}>₹{t.amount}</p>
+          <div style={{ marginTop: 8 }}><StatusPill status={t.status} /></div>
+        </div>
+        {[
+          ["Transaction ID", t.id], ["From", t.senderName], ["To", t.receiverName],
+          ["Currency", t.currency], ["Method", t.provider], ["Note", t.note || "—"],
+          ["Reference", t.referenceId || "—"], ["Created", new Date(t.createdAt).toLocaleString()],
+          ["Updated", new Date(t.updatedAt).toLocaleString()],
+        ].map(([label, value]) => (
+          <div key={label} style={{ display: "flex", justifyContent: "space-between", padding: "8px 0", borderBottom: `1px solid ${T.border}` }}>
+            <span style={{ fontSize: 12, color: T.textMuted }}>{label}</span>
+            <span style={{ fontSize: 12, color: T.text, fontWeight: 600, maxWidth: "60%", textAlign: "right", wordBreak: "break-all" }}>{value}</span>
+          </div>
+        ))}
+        {canRefund && (
+          <button onClick={doRefund} disabled={refunding} style={{ width: "100%", marginTop: 20, background: "#E0708A", color: "#fff", borderRadius: 12, padding: 12, fontWeight: 700, fontSize: 13 }}>
+            {refunding ? "Processing…" : "Refund this payment"}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Payment Requests ---------------- */
+function PaymentRequestsScreen({ T, onBack, onPayRequest }) {
+  const [tab, setTab] = useState("received");
+  const [items, setItems] = useState([]);
+  const [creating, setCreating] = useState(false);
+  const [users, setUsers] = useState([]);
+  const [form, setForm] = useState({ payerId: "", amount: "", note: "" });
+
+  const refresh = () => api.listPaymentRequests(tab).then(setItems);
+  useEffect(() => { refresh(); }, [tab]);
+  useEffect(() => { if (creating) api.listUsers().then(setUsers); }, [creating]);
+
+  const create = async () => {
+    if (!form.payerId || !form.amount) return;
+    await api.createPaymentRequest({ payerId: form.payerId, amount: Number(form.amount), note: form.note });
+    setForm({ payerId: "", amount: "", note: "" }); setCreating(false); refresh();
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
+        <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text, flex: 1 }}>Payment requests</p>
+        <button onClick={() => setCreating((v) => !v)}><Plus size={19} color={T.textMuted} /></button>
+      </div>
+
+      {creating && (
+        <div style={{ padding: 12, borderBottom: `1px solid ${T.border}` }}>
+          <select value={form.payerId} onChange={(e) => setForm((f) => ({ ...f, payerId: e.target.value }))}
+            style={{ width: "100%", marginBottom: 6, fontSize: 12.5, border: `1px solid ${T.border}`, borderRadius: 8, padding: 8, background: T.bg, color: T.text }}>
+            <option value="">Request from…</option>
+            {users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+          </select>
+          <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
+            <input type="number" value={form.amount} onChange={(e) => setForm((f) => ({ ...f, amount: e.target.value }))} placeholder="₹ Amount"
+              style={{ flex: 1, fontSize: 12.5, border: `1px solid ${T.border}`, borderRadius: 8, padding: 8, background: T.bg, color: T.text }} />
+            <input value={form.note} onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))} placeholder="Note"
+              style={{ flex: 1, fontSize: 12.5, border: `1px solid ${T.border}`, borderRadius: 8, padding: 8, background: T.bg, color: T.text }} />
+          </div>
+          <button onClick={create} style={{ fontSize: 11.5, fontWeight: 700, padding: "7px 16px", borderRadius: 8, background: brandGradient, color: "#fff" }}>Send request</button>
+        </div>
+      )}
+
+      <div style={{ display: "flex", gap: 6, padding: "8px 12px", borderBottom: `1px solid ${T.border}` }}>
+        {["received", "sent"].map((t) => (
+          <button key={t} onClick={() => setTab(t)} style={{ fontSize: 11.5, fontWeight: 700, padding: "6px 12px", borderRadius: 999, textTransform: "capitalize", background: tab === t ? violet : T.bg, color: tab === t ? "#fff" : T.text }}>{t}</button>
+        ))}
+      </div>
+
+      <div style={{ flex: 1, overflowY: "auto", padding: "0 14px" }}>
+        {items.map((r) => (
+          <div key={r.id} style={{ padding: "10px 0", borderBottom: `1px solid ${T.border}` }}>
+            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
+              <p style={{ margin: 0, fontSize: 13, fontWeight: 700, color: T.text }}>₹{r.amount} {r.note && `— ${r.note}`}</p>
+              <StatusPill status={r.status} />
+            </div>
+            {r.status === "pending" && tab === "received" && (
+              <div style={{ display: "flex", gap: 8 }}>
+                <button onClick={() => onPayRequest(r)} style={{ fontSize: 11, fontWeight: 700, padding: "5px 12px", borderRadius: 8, background: brandGradient, color: "#fff" }}>Pay</button>
+                <button onClick={async () => { await api.rejectPaymentRequest(r.id); refresh(); }} style={{ fontSize: 11, fontWeight: 700, padding: "5px 12px", borderRadius: 8, background: T.bg, color: "#E0708A" }}>Reject</button>
+              </div>
+            )}
+            {r.status === "pending" && tab === "sent" && (
+              <button onClick={async () => { await api.cancelPaymentRequest(r.id); refresh(); }} style={{ fontSize: 11, fontWeight: 700, color: "#E0708A" }}>Cancel</button>
+            )}
+          </div>
+        ))}
+        {items.length === 0 && <p style={{ textAlign: "center", marginTop: 30, fontSize: 12.5, color: T.textFaint }}>No {tab} requests.</p>}
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Split Bill ---------------- */
+function SplitBillScreen({ T, onBack }) {
+  const [bills, setBills] = useState([]);
+  const [creating, setCreating] = useState(false);
+  const [users, setUsers] = useState([]);
+  const [form, setForm] = useState({ title: "", totalAmount: "", participantUserIds: [] });
+
+  const refresh = () => api.listSplitBills().then(setBills);
+  useEffect(() => { refresh(); }, []);
+  useEffect(() => { if (creating) api.listUsers().then(setUsers); }, [creating]);
+
+  const toggleParticipant = (id) => setForm((f) => ({
+    ...f, participantUserIds: f.participantUserIds.includes(id) ? f.participantUserIds.filter((x) => x !== id) : [...f.participantUserIds, id],
+  }));
+
+  const create = async () => {
+    if (!form.title.trim() || !form.totalAmount || form.participantUserIds.length === 0) return;
+    await api.createSplitBill({ title: form.title, totalAmount: Number(form.totalAmount), participantUserIds: form.participantUserIds, splitType: "equal" });
+    setForm({ title: "", totalAmount: "", participantUserIds: [] }); setCreating(false); refresh();
+  };
+
+  const payShare = async (billId) => {
+    await api.paySplitBillShare(billId, { idempotencyKey: crypto.randomUUID(), simulateOutcome: "success" });
+    setTimeout(refresh, 2000);
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
+        <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text, flex: 1 }}>Split bill</p>
+        <button onClick={() => setCreating((v) => !v)}><Plus size={19} color={T.textMuted} /></button>
+      </div>
+
+      {creating && (
+        <div style={{ padding: 12, borderBottom: `1px solid ${T.border}` }}>
+          <input value={form.title} onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))} placeholder="Bill title (e.g. Dinner)"
+            style={{ width: "100%", marginBottom: 6, fontSize: 12.5, border: `1px solid ${T.border}`, borderRadius: 8, padding: 8, background: T.bg, color: T.text }} />
+          <input type="number" value={form.totalAmount} onChange={(e) => setForm((f) => ({ ...f, totalAmount: e.target.value }))} placeholder="Total amount ₹"
+            style={{ width: "100%", marginBottom: 8, fontSize: 12.5, border: `1px solid ${T.border}`, borderRadius: 8, padding: 8, background: T.bg, color: T.text }} />
+          <p style={{ fontSize: 10.5, fontWeight: 700, color: T.textMuted, marginBottom: 6 }}>SPLIT WITH</p>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
+            {users.map((u) => (
+              <button key={u.id} onClick={() => toggleParticipant(u.id)} style={{ fontSize: 11, fontWeight: 700, padding: "5px 10px", borderRadius: 999, background: form.participantUserIds.includes(u.id) ? violet : T.bg, color: form.participantUserIds.includes(u.id) ? "#fff" : T.text }}>{u.name}</button>
+            ))}
+          </div>
+          {form.totalAmount > 0 && form.participantUserIds.length > 0 && (
+            <p style={{ fontSize: 11, color: T.textMuted, marginBottom: 8 }}>≈ ₹{(form.totalAmount / (form.participantUserIds.length + 1)).toFixed(2)} each ({form.participantUserIds.length + 1} people incl. you)</p>
+          )}
+          <button onClick={create} style={{ fontSize: 11.5, fontWeight: 700, padding: "7px 16px", borderRadius: 8, background: brandGradient, color: "#fff" }}>Create bill</button>
+        </div>
+      )}
+
+      <div style={{ flex: 1, overflowY: "auto", padding: 12 }}>
+        {bills.map((b) => (
+          <div key={b.id} style={{ background: T.bg, borderRadius: 14, padding: 12, marginBottom: 10 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8 }}>
+              <p style={{ margin: 0, fontWeight: 700, fontSize: 13.5, color: T.text }}>{b.title}</p>
+              <span style={{ fontSize: 13, fontWeight: 700, color: T.text }}>₹{b.totalAmount}</span>
+            </div>
+            {b.participants.map((p) => (
+              <div key={p.userId} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "4px 0" }}>
+                <span style={{ fontSize: 11.5, color: T.textMuted }}>{p.name}</span>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <span style={{ fontSize: 11.5, color: T.text }}>₹{p.amount}</span>
+                  {p.paid ? <CheckCircle2 size={13} color={green} /> : <button onClick={() => payShare(b.id)} style={{ fontSize: 10, fontWeight: 700, color: gold }}>Pay</button>}
+                </div>
+              </div>
+            ))}
+            {b.settled && <p style={{ fontSize: 10.5, color: green, fontWeight: 700, marginTop: 6 }}>✓ Fully settled</p>}
+          </div>
+        ))}
+        {bills.length === 0 && <p style={{ textAlign: "center", marginTop: 30, fontSize: 12.5, color: T.textFaint }}>No split bills yet.</p>}
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Business Payments (used inside Business Dashboard) ---------------- */
+function BusinessPaymentsPanel({ T, businessId }) {
+  const [transactions, setTransactions] = useState([]);
+  const [requesting, setRequesting] = useState(false);
+  const [customerUserId, setCustomerUserId] = useState("");
+  const [amount, setAmount] = useState("");
+  const [users, setUsers] = useState([]);
+
+  const refresh = () => api.listBusinessTransactions(businessId).then(setTransactions);
+  useEffect(() => { refresh(); api.listUsers().then(setUsers); }, [businessId]);
+
+  const requestPayment = async () => {
+    if (!customerUserId || !amount) return;
+    await api.requestBusinessPayment(businessId, { customerUserId, amount: Number(amount), note: "Order payment" });
+    setAmount(""); setRequesting(false); refresh();
+  };
+
+  return (
+    <div>
+      <button onClick={() => setRequesting((v) => !v)} style={{ fontSize: 11.5, fontWeight: 700, color: violet, marginBottom: 10 }}>+ Request customer payment</button>
+      {requesting && (
+        <div style={{ marginBottom: 12 }}>
+          <select value={customerUserId} onChange={(e) => setCustomerUserId(e.target.value)}
+            style={{ width: "100%", marginBottom: 6, fontSize: 12, border: `1px solid ${T.border}`, borderRadius: 8, padding: 8, background: T.bg, color: T.text }}>
+            <option value="">Select customer…</option>
+            {users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+          </select>
+          <div style={{ display: "flex", gap: 6 }}>
+            <input type="number" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="₹ Amount"
+              style={{ flex: 1, fontSize: 12, border: `1px solid ${T.border}`, borderRadius: 8, padding: 8, background: T.bg, color: T.text }} />
+            <button onClick={requestPayment} style={{ fontSize: 11, fontWeight: 700, padding: "0 14px", borderRadius: 8, background: brandGradient, color: "#fff" }}>Send</button>
+          </div>
+        </div>
+      )}
+      {transactions.map((t) => (
+        <div key={t.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 0", borderBottom: `1px solid ${T.border}` }}>
+          <span style={{ fontSize: 12, color: T.text }}>₹{t.amount} {t.orderId && `· #${t.orderId}`}</span>
+          <StatusPill status={t.status} />
+        </div>
+      ))}
+      {transactions.length === 0 && <p style={{ fontSize: 11.5, color: T.textFaint }}>No customer payments yet.</p>}
+    </div>
+  );
+}
+
+/* ================================================================
+   V7 — AI PERSONAL ASSISTANT
+================================================================ */
+
+/* ---------------- Global AI Action Confirmation Modal ---------------- */
+// The UI half of the "AI never executes without approval" rule (spec section 16).
+// This is a MODAL, not a toast — it must be explicitly dismissed via Confirm or
+// Cancel, never auto-closes, so it can't be missed or bypassed.
+function AIConfirmationModal({ T, action, onConfirm, onCancel }) {
+  const [busy, setBusy] = useState(false);
+  if (!action) return null;
+
+  const doConfirm = async () => { setBusy(true); await onConfirm(action.id); setBusy(false); };
+
+  return (
+    <div style={{ position: "absolute", inset: 0, background: "rgba(0,0,0,.6)", display: "flex", alignItems: "flex-end", zIndex: 50 }}>
+      <div style={{ width: "100%", background: T.card, borderRadius: "20px 20px 0 0", padding: 20 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 14 }}>
+          <div style={{ borderRadius: 10, padding: 6, background: violet }}><Sparkles size={14} color="#fff" /></div>
+          <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text }}>AI wants to:</p>
+        </div>
+        <div style={{ background: T.bg, borderRadius: 14, padding: 14, marginBottom: 18 }}>
+          <p style={{ margin: 0, fontSize: 13.5, color: T.text, lineHeight: 1.5 }}>{action.summary}</p>
+        </div>
+        <div style={{ display: "flex", gap: 10 }}>
+          <button onClick={() => onCancel(action.id)} disabled={busy} style={{ flex: 1, background: T.bg, color: T.text, borderRadius: 12, padding: 13, fontWeight: 700, fontSize: 13.5 }}>Cancel</button>
+          <button onClick={doConfirm} disabled={busy} style={{ flex: 1, background: brandGradient, color: "#fff", borderRadius: 12, padding: 13, fontWeight: 700, fontSize: 13.5 }}>{busy ? "Working…" : "Confirm"}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- AI Assistant (dedicated screen) ---------------- */
+function AIAssistantScreen({ T, onBack, onOpenSettings, onActionProposed }) {
+  const [convo, setConvo] = useState(null);
+  const [text, setText] = useState("");
+  const [thinking, setThinking] = useState(false);
+  const [listening, setListening] = useState(false);
+  const scrollRef = useRef(null);
+  const recognitionRef = useRef(null);
+
+  const refresh = () => api.aiGetConversation().then(setConvo);
+  useEffect(() => { refresh(); }, []);
+  useEffect(() => { scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" }); }, [convo, thinking]);
+
+  useEffect(() => {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) return;
+    const rec = new SpeechRecognition();
+    rec.continuous = false; rec.interimResults = false; rec.lang = "en-IN";
+    rec.onresult = (e) => { setText(e.results[0][0].transcript); setListening(false); };
+    rec.onend = () => setListening(false);
+    recognitionRef.current = rec;
+  }, []);
+
+  const startVoice = () => { recognitionRef.current?.start(); setListening(true); };
+
+  const send = async () => {
+    if (!text.trim()) return;
+    const q = text.trim(); setText(""); setThinking(true);
+    setConvo((c) => ({ ...c, messages: [...c.messages, { role: "user", text: q, createdAt: Date.now() }] }));
+    try {
+      const result = await api.aiSendMessage(q);
+      await refresh();
+      if (result.needsConfirmation && result.pendingAction) onActionProposed(result.pendingAction);
+    } catch (e) {
+      setConvo((c) => ({ ...c, messages: [...c.messages, { role: "assistant", text: "Error: " + e.message, createdAt: Date.now() }] }));
+    } finally { setThinking(false); }
+  };
+
+  const clearHistory = async () => { await api.aiClearConversation(); refresh(); };
+
+  const suggestions = [
+    "Remind me tomorrow at 9 AM to call Ravi",
+    "Create a task to finish my report",
+    "Summarize today's activity",
+    "Find messages about the project",
+    "Draft a professional reply",
+  ];
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
+        <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
+        <Sparkles size={16} color={violet} />
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text, flex: 1 }}>AI Assistant</p>
+        <button onClick={clearHistory} title="Clear history"><Trash size={16} color={T.textMuted} /></button>
+        <button onClick={onOpenSettings}><Sliders size={16} color={T.textMuted} /></button>
+      </div>
+
+      <div ref={scrollRef} style={{ flex: 1, overflowY: "auto", padding: 14 }}>
+        {(!convo || convo.messages.length === 0) && (
+          <div style={{ marginBottom: 14 }}>
+            <p style={{ fontSize: 11.5, color: T.textFaint, marginBottom: 10 }}>Try asking:</p>
+            {suggestions.map((s) => (
+              <button key={s} onClick={() => setText(s)} style={{ display: "block", width: "100%", textAlign: "left", fontSize: 12, padding: "8px 12px", borderRadius: 10, background: T.bg, color: T.text, marginBottom: 6 }}>{s}</button>
+            ))}
+          </div>
+        )}
+        {convo?.messages.map((m, i) => (
+          <div key={i} style={{ display: "flex", justifyContent: m.role === "user" ? "flex-end" : "flex-start", marginBottom: 10 }}>
+            <div style={{ maxWidth: "82%", padding: "9px 13px", borderRadius: 14, background: m.role === "user" ? green : T.bg, color: m.role === "user" ? "#fff" : T.text }}>
+              <p style={{ margin: 0, fontSize: 13 }}>{m.text}</p>
+            </div>
+          </div>
+        ))}
+        {thinking && <p style={{ fontSize: 12, color: T.textFaint }}>AI is thinking…</p>}
+      </div>
+
+      <div style={{ display: "flex", gap: 8, padding: 10, borderTop: `1px solid ${T.border}` }}>
+        <button onClick={startVoice} style={{ width: 38, height: 38, borderRadius: "50%", background: listening ? "#E0708A" : T.bg, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+          <Mic size={16} color={listening ? "#fff" : T.textMuted} />
+        </button>
+        <input value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && send()}
+          placeholder="Ask, or say a command…" style={{ flex: 1, border: `1px solid ${T.border}`, borderRadius: 20, padding: "9px 14px", outline: "none", fontSize: 13.5, background: T.bg, color: T.text }} />
+        <button onClick={send} style={{ width: 38, height: 38, borderRadius: "50%", background: violet, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+          <Send size={16} color="#fff" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- AI Settings (Preferences / Memory / Usage / Audit) ---------------- */
+function AISettingsScreen({ T, onBack }) {
+  const [tab, setTab] = useState("preferences");
+  const [prefs, setPrefs] = useState(null);
+  const [memory, setMemory] = useState([]);
+  const [usage, setUsage] = useState(null);
+  const [audit, setAudit] = useState([]);
+  const [providerInfo, setProviderInfo] = useState(null);
+
+  const refresh = () => {
+    api.aiGetPreferences().then(setPrefs);
+    api.aiProviderStatus().then(setProviderInfo);
+    if (tab === "memory") api.aiListMemory().then(setMemory);
+    if (tab === "usage") api.aiGetUsage().then(setUsage);
+    if (tab === "audit") api.aiListAudit().then((r) => setAudit(r.results));
+  };
+  useEffect(() => { refresh(); }, [tab]);
+
+  const toggle = async (key) => {
+    const updated = await api.aiUpdatePreferences({ [key]: !prefs[key] });
+    setPrefs(updated);
+  };
+  const toggleContext = async (key) => {
+    const updated = await api.aiUpdatePreferences({ contextAccess: { [key]: !prefs.contextAccess[key] } });
+    setPrefs(updated);
+  };
+
+  const Toggle = ({ on, onClick }) => (
+    <button onClick={onClick} style={{ width: 40, height: 22, borderRadius: 999, background: on ? green : "#ccc", position: "relative", flexShrink: 0 }}>
+      <span style={{ position: "absolute", top: 2, left: on ? 20 : 2, width: 18, height: 18, borderRadius: "50%", background: "#fff" }} />
+    </button>
+  );
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
+        <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text, flex: 1 }}>AI Settings</p>
+      </div>
+
+      {providerInfo && (
+        <div style={{ padding: "8px 14px", fontSize: 10.5, color: providerInfo.configured ? green : T.textFaint, borderBottom: `1px solid ${T.border}` }}>
+          {providerInfo.configured ? `AI provider: ${providerInfo.provider}` : "Running in rule-based mode — add an AI API key in backend/.env for smarter responses"}
+        </div>
+      )}
+
+      <div style={{ display: "flex", gap: 6, padding: "8px 12px", borderBottom: `1px solid ${T.border}`, overflowX: "auto" }}>
+        {["preferences", "memory", "usage", "audit"].map((t) => (
+          <button key={t} onClick={() => setTab(t)} style={{ fontSize: 11, fontWeight: 700, padding: "6px 12px", borderRadius: 999, textTransform: "capitalize", whiteSpace: "nowrap", background: tab === t ? violet : T.bg, color: tab === t ? "#fff" : T.text }}>{t}</button>
+        ))}
+      </div>
+
+      <div style={{ flex: 1, overflowY: "auto", padding: 16 }}>
+        {tab === "preferences" && prefs && (
+          <>
+            <p style={{ fontSize: 11, fontWeight: 700, color: T.textMuted, marginBottom: 8 }}>GENERAL</p>
+            {[
+              ["memoryEnabled", "AI memory (opt-in)"],
+              ["dailySummaryEnabled", "Daily summary"],
+              ["notificationsEnabled", "AI notifications"],
+            ].map(([key, label]) => (
+              <div key={key} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 0", borderBottom: `1px solid ${T.border}` }}>
+                <span style={{ fontSize: 13, color: T.text }}>{label}</span>
+                <Toggle on={prefs[key]} onClick={() => toggle(key)} />
+              </div>
+            ))}
+            <p style={{ fontSize: 11, fontWeight: 700, color: T.textMuted, margin: "16px 0 8px" }}>WHAT AI CAN ACCESS</p>
+            {[
+              ["files", "Files"], ["calendar", "Calendar"], ["tasks", "Tasks"], ["notes", "Notes"],
+            ].map(([key, label]) => (
+              <div key={key} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 0", borderBottom: `1px solid ${T.border}` }}>
+                <span style={{ fontSize: 13, color: T.text }}>{label}</span>
+                <Toggle on={prefs.contextAccess[key]} onClick={() => toggleContext(key)} />
+              </div>
+            ))}
+            <p style={{ fontSize: 10.5, color: T.textFaint, marginTop: 10 }}>Chat access is granted per-conversation when you use an AI tool inside that chat — nothing is accessible by default.</p>
+          </>
+        )}
+
+        {tab === "memory" && (
+          <>
+            <button onClick={async () => { await api.aiClearAllMemory(); refresh(); }} style={{ fontSize: 11.5, fontWeight: 700, color: "#E0708A", marginBottom: 10 }}>Clear all memory</button>
+            {memory.map((m) => (
+              <div key={m.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10, padding: "8px 0", borderBottom: `1px solid ${T.border}` }}>
+                <p style={{ fontSize: 12, color: T.text, margin: 0, flex: 1 }}>{m.content}</p>
+                <button onClick={async () => { await api.aiDeleteMemory(m.id); refresh(); }}><X size={13} color="#E0708A" /></button>
+              </div>
+            ))}
+            {memory.length === 0 && <p style={{ fontSize: 12, color: T.textFaint }}>No saved memories.</p>}
+          </>
+        )}
+
+        {tab === "usage" && usage && (
+          <div style={{ textAlign: "center", padding: 20 }}>
+            <Gauge size={32} color={violet} style={{ margin: "0 auto 10px" }} />
+            <p style={{ fontSize: 24, fontWeight: 700, color: T.text, margin: 0 }}>{usage.requestCount} / {usage.limit}</p>
+            <p style={{ fontSize: 11.5, color: T.textFaint }}>AI requests today · {usage.remaining} remaining</p>
+          </div>
+        )}
+
+        {tab === "audit" && (
+          <>
+            <button onClick={async () => { await api.aiClearAudit(); refresh(); }} style={{ fontSize: 11.5, fontWeight: 700, color: "#E0708A", marginBottom: 10 }}>Clear activity history</button>
+            {audit.map((e) => (
+              <div key={e.id} style={{ padding: "8px 0", borderBottom: `1px solid ${T.border}` }}>
+                <p style={{ margin: 0, fontSize: 12, color: T.text }}>{e.action}</p>
+                <p style={{ margin: 0, fontSize: 10.5, color: T.textFaint }}>{e.result} · {e.confirmed ? "confirmed" : "not confirmed"} · {new Date(e.createdAt).toLocaleString()}</p>
+              </div>
+            ))}
+            {audit.length === 0 && <p style={{ fontSize: 12, color: T.textFaint }}>No AI activity yet.</p>}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Tasks ---------------- */
+function TasksScreen({ T, onBack }) {
+  const [tasks, setTasks] = useState([]);
+  const refresh = () => api.aiListTasks().then(setTasks);
+  useEffect(() => {
+    refresh();
+    return subscribeCollection(["tasks"], () => refresh());
+  }, []);
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
+        <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
+        <ListTodo size={16} color={violet} />
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text }}>Tasks</p>
+      </div>
+      <div style={{ flex: 1, overflowY: "auto", padding: 12 }}>
+        {tasks.map((t) => (
+          <div key={t.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 0", borderBottom: `1px solid ${T.border}` }}>
+            <button onClick={async () => { await api.aiToggleTask(t.id); refresh(); }} style={{ width: 20, height: 20, borderRadius: "50%", border: `2px solid ${t.done ? green : T.border}`, background: t.done ? green : "transparent", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+              {t.done && <Check size={12} color="#fff" />}
+            </button>
+            <div style={{ flex: 1 }}>
+              <p style={{ margin: 0, fontSize: 13, color: t.done ? T.textFaint : T.text, textDecoration: t.done ? "line-through" : "none" }}>{t.title}</p>
+              {t.due && <p style={{ margin: 0, fontSize: 10.5, color: T.textFaint }}>Due: {t.due}</p>}
+            </div>
+            <button onClick={async () => { await api.aiDeleteTask(t.id); refresh(); }}><Trash2 size={13} color="#E0708A" /></button>
+          </div>
+        ))}
+        {tasks.length === 0 && <p style={{ textAlign: "center", marginTop: 30, fontSize: 12.5, color: T.textFaint }}>No tasks yet — create one via the AI Assistant, or "Create task" on a message.</p>}
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Notes ---------------- */
+function NotesScreen({ T, onBack }) {
+  const [notes, setNotes] = useState([]);
+  const [q, setQ] = useState("");
+  const refresh = () => api.aiListNotes(q).then(setNotes);
+  useEffect(() => { const t = setTimeout(refresh, 250); return () => clearTimeout(t); }, [q]);
+  useEffect(() => subscribeCollection(["notes"], () => refresh()), [q]);
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
+        <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
+        <StickyNote size={16} color={violet} />
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text }}>Notes</p>
+      </div>
+      <div style={{ padding: "8px 14px" }}>
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search notes"
+          style={{ width: "100%", fontSize: 12.5, border: `1px solid ${T.border}`, borderRadius: 10, padding: 9, background: T.bg, color: T.text }} />
+      </div>
+      <div style={{ flex: 1, overflowY: "auto", padding: 12 }}>
+        {notes.map((n) => (
+          <div key={n.id} style={{ background: T.bg, borderRadius: 12, padding: 12, marginBottom: 8 }}>
+            <div style={{ display: "flex", justifyContent: "space-between" }}>
+              <p style={{ margin: 0, fontWeight: 700, fontSize: 13, color: T.text }}>{n.title}</p>
+              <button onClick={async () => { await api.aiDeleteNote(n.id); refresh(); }}><Trash2 size={13} color="#E0708A" /></button>
+            </div>
+            <p style={{ margin: "4px 0 0", fontSize: 12, color: T.textMuted }}>{n.content.slice(0, 150)}{n.content.length > 150 ? "…" : ""}</p>
+            {n.tags?.length > 0 && (
+              <div style={{ display: "flex", gap: 4, marginTop: 6 }}>
+                {n.tags.map((t) => <span key={t} style={{ fontSize: 9.5, fontWeight: 700, padding: "2px 8px", borderRadius: 999, background: T.card, color: T.textMuted }}>{t}</span>)}
+              </div>
+            )}
+          </div>
+        ))}
+        {notes.length === 0 && <p style={{ textAlign: "center", marginTop: 30, fontSize: 12.5, color: T.textFaint }}>No notes yet — save messages from a chat as a note.</p>}
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- AI Daily Summary ---------------- */
+function AIDailySummaryScreen({ T, onBack }) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState("");
+  useEffect(() => { api.aiDailySummary2().then(setData).catch((e) => setError(e.message)); }, []);
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
+        <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text }}>Daily summary</p>
+      </div>
+      <div style={{ flex: 1, overflowY: "auto", padding: 16 }}>
+        {error && <p style={{ fontSize: 12.5, color: T.textFaint }}>{error} (enable it in AI Settings)</p>}
+        {data && (
+          <>
+            <div style={{ background: T.bg, borderRadius: 12, padding: 12, marginBottom: 10 }}>
+              <p style={{ fontSize: 11, fontWeight: 700, color: violet, marginBottom: 4 }}>MESSAGES</p>
+              <p style={{ fontSize: 12.5, color: T.text, margin: 0 }}>{data.messages?.summary}</p>
+            </div>
+            <div style={{ background: T.bg, borderRadius: 12, padding: 12, marginBottom: 10 }}>
+              <p style={{ fontSize: 11, fontWeight: 700, color: violet, marginBottom: 4 }}>TASKS</p>
+              <p style={{ fontSize: 12.5, color: T.text, margin: 0 }}>{data.tasks?.pending} pending, {data.tasks?.completedToday} completed today</p>
+            </div>
+            <div style={{ background: T.bg, borderRadius: 12, padding: 12, marginBottom: 10 }}>
+              <p style={{ fontSize: 11, fontWeight: 700, color: violet, marginBottom: 4 }}>UPCOMING EVENTS</p>
+              {data.events?.upcoming?.length > 0 ? data.events.upcoming.map((e, i) => <p key={i} style={{ fontSize: 12, color: T.text, margin: "2px 0" }}>{e.title} — {e.date}</p>) : <p style={{ fontSize: 12, color: T.textFaint, margin: 0 }}>None</p>}
+            </div>
+            <div style={{ background: T.bg, borderRadius: 12, padding: 12 }}>
+              <p style={{ fontSize: 11, fontWeight: 700, color: violet, marginBottom: 4 }}>RECENT PAYMENTS</p>
+              {data.payments?.recent?.length > 0 ? data.payments.recent.map((p, i) => <p key={i} style={{ fontSize: 12, color: T.text, margin: "2px 0" }}>₹{p.amount} {p.type}</p>) : <p style={{ fontSize: 12, color: T.textFaint, margin: 0 }}>None</p>}
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- AI Planner (Travel + Event) ---------------- */
+function AIPlannerScreen({ T, onBack }) {
+  const [mode, setMode] = useState("travel");
+  const [form, setForm] = useState({ destination: "", days: "3", title: "", guestCount: "" });
+  const [plan, setPlan] = useState(null);
+  const [loading, setLoading] = useState(false);
+
+  const generate = async () => {
+    setLoading(true);
+    try {
+      const result = mode === "travel" ? await api.aiPlanTrip(form) : await api.aiPlanEvent(form);
+      setPlan(result);
+    } finally { setLoading(false); }
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
+        <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text }}>AI Planner</p>
+      </div>
+      <div style={{ display: "flex", gap: 6, padding: "8px 12px", borderBottom: `1px solid ${T.border}` }}>
+        {["travel", "event"].map((m) => (
+          <button key={m} onClick={() => { setMode(m); setPlan(null); }} style={{ fontSize: 11.5, fontWeight: 700, padding: "6px 12px", borderRadius: 999, textTransform: "capitalize", background: mode === m ? violet : T.bg, color: mode === m ? "#fff" : T.text }}>{m}</button>
+        ))}
+      </div>
+      <div style={{ flex: 1, overflowY: "auto", padding: 14 }}>
+        {mode === "travel" ? (
+          <>
+            <input value={form.destination} onChange={(e) => setForm((f) => ({ ...f, destination: e.target.value }))} placeholder="Destination"
+              style={{ width: "100%", marginBottom: 6, fontSize: 13, border: `1px solid ${T.border}`, borderRadius: 10, padding: 9, background: T.bg, color: T.text }} />
+            <input type="number" value={form.days} onChange={(e) => setForm((f) => ({ ...f, days: e.target.value }))} placeholder="Number of days"
+              style={{ width: "100%", marginBottom: 10, fontSize: 13, border: `1px solid ${T.border}`, borderRadius: 10, padding: 9, background: T.bg, color: T.text }} />
+          </>
+        ) : (
+          <>
+            <input value={form.title} onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))} placeholder="Event title"
+              style={{ width: "100%", marginBottom: 6, fontSize: 13, border: `1px solid ${T.border}`, borderRadius: 10, padding: 9, background: T.bg, color: T.text }} />
+            <input type="number" value={form.guestCount} onChange={(e) => setForm((f) => ({ ...f, guestCount: e.target.value }))} placeholder="Guest count"
+              style={{ width: "100%", marginBottom: 10, fontSize: 13, border: `1px solid ${T.border}`, borderRadius: 10, padding: 9, background: T.bg, color: T.text }} />
+          </>
+        )}
+        <button onClick={generate} disabled={loading} style={{ width: "100%", background: violet, color: "#fff", borderRadius: 12, padding: 12, fontWeight: 700, fontSize: 13.5, marginBottom: 16 }}>
+          {loading ? "Generating…" : "Generate plan"}
+        </button>
+
+        {plan && (
+          <>
+            {!plan.aiGenerated && (
+              <p style={{ fontSize: 10.5, color: gold, marginBottom: 10 }}>⚠ Generic template — add an AI key for a personalized plan.</p>
+            )}
+            {mode === "travel" ? (
+              <>
+                {plan.itinerary?.map((d) => (
+                  <div key={d.day} style={{ marginBottom: 10 }}>
+                    <p style={{ fontSize: 12.5, fontWeight: 700, color: T.text, margin: 0 }}>Day {d.day}</p>
+                    {d.activities?.map((a, i) => <p key={i} style={{ fontSize: 12, color: T.textMuted, margin: "2px 0" }}>• {a}</p>)}
+                  </div>
+                ))}
+                <p style={{ fontSize: 12, color: T.text, marginTop: 10 }}><b>Budget:</b> {plan.budgetEstimate}</p>
+                <p style={{ fontSize: 11, fontWeight: 700, color: T.textMuted, marginTop: 10 }}>PACKING CHECKLIST</p>
+                {plan.packingChecklist?.map((p, i) => <p key={i} style={{ fontSize: 12, color: T.textMuted, margin: "2px 0" }}>☐ {p}</p>)}
+              </>
+            ) : (
+              <>
+                {plan.schedule?.map((s, i) => <p key={i} style={{ fontSize: 12, color: T.text, margin: "2px 0" }}><b>{s.time}:</b> {s.item}</p>)}
+                <p style={{ fontSize: 11, fontWeight: 700, color: T.textMuted, marginTop: 10 }}>TASKS</p>
+                {plan.taskList?.map((t, i) => <p key={i} style={{ fontSize: 12, color: T.textMuted, margin: "2px 0" }}>☐ {t}</p>)}
+              </>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Root ---------------- */
+export default function App() {
+  const [me, setMe] = useState(null);
+  const [dark, setDark] = useState(() => localStorage.getItem("pc_dark") === "1");
+  const [screen, setScreen] = useState("home");
+  const [activeChat, setActiveChat] = useState(null);
+  const [presence, setPresence] = useState(new Set());
+  const [lastSeen, setLastSeen] = useState({});
+  const [connState, setConnState] = useState({ status: navigator.onLine ? "connecting" : "offline", latencyMs: null });
+  const [myOnlineDevices, setMyOnlineDevices] = useState(1);
+  const [liveModalOpen, setLiveModalOpen] = useState(false);
+  const [dbEvents, setDbEvents] = useState([]);
+  const [toasts, setToasts] = useState([]);
+  const activeChatRef = useRef(null);
+  const screenRef = useRef("home");
+
+  useEffect(() => { activeChatRef.current = activeChat; }, [activeChat]);
+  useEffect(() => { screenRef.current = screen; }, [screen]);
+
+  const pushToast = useCallback(({ title, body, tone = "info", onClick, durationMs = 4000 }) => {
+    const id = `${Date.now()}_${Math.random()}`;
+    setToasts((prev) => [...prev.slice(-3), { id, title, body, tone, onClick }]);
+    setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), durationMs);
+  }, []);
+  const dismissToast = useCallback((id) => setToasts((prev) => prev.filter((t) => t.id !== id)), []);
+
+  useEffect(() => subscribeConnectionState(setConnState), []);
+  const [incomingCall, setIncomingCall] = useState(null);
+  const [activeCall, setActiveCall] = useState(null);
+  const [voiceOpen, setVoiceOpen] = useState(false);
+  const [postCallSummary, setPostCallSummary] = useState(null);
+  const [activeCommunityId, setActiveCommunityId] = useState(null);
+  const [statusView, setStatusView] = useState(null); // { type: 'mine' | 'user', userId? }
+  const [activeChannelId, setActiveChannelId] = useState(null);
+  const [activeBusinessId, setActiveBusinessId] = useState(null);
+  const [activeTransactionId, setActiveTransactionId] = useState(null);
+  const [sendMoneyPrefill, setSendMoneyPrefill] = useState(null);
+  const [pendingAiAction, setPendingAiAction] = useState(null);
+  const [appLock, setAppLock] = useState({ enabled: false, autoLockMinutes: 1 });
+  const [locked, setLocked] = useState(false);
+  const inactivityTimer = useRef(null);
+  const T = dark ? themes.dark : themes.light;
+
+  useEffect(() => { localStorage.setItem("pc_dark", dark ? "1" : "0"); }, [dark]);
+
+  useEffect(() => {
+    const token = localStorage.getItem("pc_access_token");
+    if (token) api.getMe().then(setMe).catch(() => api.logoutLocal());
+  }, []);
+
+  // V4 App Lock: fetch status once logged in; if enabled, require unlock immediately
+  // (covers "lock immediately when app goes to background" for the case where the
+  // background-tab happened before this session even loaded, e.g. app was killed).
+  useEffect(() => {
+    if (!me) return;
+    api.appLockStatus().then((status) => {
+      setAppLock(status);
+      if (status.enabled) setLocked(true);
+    });
+  }, [me]);
+
+  // V4: lock immediately when the tab/app goes to background.
+  useEffect(() => {
+    if (!appLock.enabled) return;
+    const onVisibility = () => { if (document.hidden) setLocked(true); };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [appLock.enabled]);
+
+  // V4: auto-lock after N minutes of inactivity (mouse/touch/key activity resets the timer).
+  useEffect(() => {
+    if (!appLock.enabled || !appLock.autoLockMinutes || locked) return;
+    const resetTimer = () => {
+      clearTimeout(inactivityTimer.current);
+      inactivityTimer.current = setTimeout(() => setLocked(true), appLock.autoLockMinutes * 60 * 1000);
+    };
+    const events = ["mousedown", "touchstart", "keydown"];
+    events.forEach((ev) => window.addEventListener(ev, resetTimer));
+    resetTimer();
+    return () => { events.forEach((ev) => window.removeEventListener(ev, resetTimer)); clearTimeout(inactivityTimer.current); };
+  }, [appLock.enabled, appLock.autoLockMinutes, locked]);
+
+  useEffect(() => {
+    if (!me) return;
+    api.aiListPendingActions().then((actions) => { if (actions.length > 0) setPendingAiAction(actions[0]); }).catch(() => {});
+  }, [me]);
+
+  useEffect(() => {
+    if (!me) return;
+    const socket = connectSocket();
+
+    // Hydrate presence snapshot immediately in case socket snapshot event races
+    api.getPresence().then(({ online, lastSeen: ls }) => {
+      if (Array.isArray(online)) setPresence(new Set(online));
+      if (ls) setLastSeen((prev) => ({ ...prev, ...ls }));
+    }).catch(() => {});
+
+    const onSnapshot = ({ online, lastSeen: ls }) => {
+      if (Array.isArray(online)) setPresence(new Set(online));
+      if (ls) setLastSeen((prev) => ({ ...prev, ...ls }));
+    };
+    const onPresence = ({ userId, online, lastSeen: ts }) => {
+      setPresence((prev) => { const n = new Set(prev); online ? n.add(userId) : n.delete(userId); return n; });
+      if (ts) setLastSeen((prev) => ({ ...prev, [userId]: ts }));
+    };
+    const onOnlineDevices = ({ count }) => {
+      if (typeof count === "number") setMyOnlineDevices(count);
+    };
+    const onNewMsgGlobal = (msg) => {
+      if (msg.from === me.id) return;
+      const inThisChat = screenRef.current === "chat" && activeChatRef.current?.id === msg.chatId;
+      if (!inThisChat) {
+        socket?.emit("message:delivered", { chatId: msg.chatId, messageId: msg.id });
+        if (document.hidden && Notification?.permission === "granted") {
+          new Notification("New message", { body: msg.text || `Sent a ${msg.kind}` });
+        } else {
+          pushToast({
+            title: "New message",
+            body: msg.kind === "text" ? (msg.text || "Encrypted message") : `Sent a ${msg.kind}`,
+            onClick: () => openChatById(msg.chatId),
+          });
+        }
+      }
+    };
+    const onCallIncoming = (payload) => setIncomingCall(payload);
+    const onCallError = ({ message }) => pushToast({ title: "Call", body: message, tone: "error" });
+    const onNewDeviceLogin = ({ deviceName, time }) => {
+      const msg = `${deviceName} just signed in (${new Date(time).toLocaleTimeString()}). Check Profile > Linked devices if this wasn't you.`;
+      if (Notification?.permission === "granted") {
+        new Notification("New login to your account", { body: msg });
+      }
+      pushToast({ title: "New device login", body: msg, tone: "warn", durationMs: 7000 });
+    };
+    const onSessionRevoked = ({ reason }) => {
+      pushToast({ title: "Session ended", body: reason || "Signed out from another device.", tone: "error", durationMs: 7000 });
+      api.logoutLocal();
+      disconnectSocket();
+      setMe(null);
+      setScreen("home");
+    };
+    const onServerRestarting = ({ message }) => {
+      pushToast({ title: "Server restarting", body: message || "Reconnecting automatically…", tone: "warn" });
+    };
+    const onUserUpdated = (u) => {
+      if (u?.id === me.id) setMe((prev) => ({ ...prev, ...u }));
+    };
+    const onDbChangeEvt = (evt) => {
+      if (evt?.seq) setLastSeq(evt.seq);
+      setDbEvents((prev) => [...prev.slice(-19), evt]);
+    };
+    const ALL_SUBS = ["messages", "chats", "statuses", "notifications", "users", "tasks", "notes", "events", "contacts"];
+    const onReconnectFlush = () => {
+      socket?.emit("db:subscribe", { collections: ALL_SUBS });
+      if (getQueue().length > 0) {
+        flushQueue((item) => api.sendMessage(item.chatId, item.payload)).then(({ sent }) => {
+          if (sent > 0) pushToast({ title: "Back online", body: `Sent ${sent} queued message${sent > 1 ? "s" : ""}.`, tone: "success" });
+        }).catch(() => {});
+      }
+    };
+
+    socket?.emit("db:subscribe", { collections: ALL_SUBS });
+    socket?.on("db:change", onDbChangeEvt);
+    socket?.on("presence:snapshot", onSnapshot);
+    socket?.on("presence:update", onPresence);
+    socket?.on("devices:online-count", onOnlineDevices);
+    socket?.on("message:new", onNewMsgGlobal);
+    socket?.on("call:incoming", onCallIncoming);
+    socket?.on("call:error", onCallError);
+    socket?.on("security:new-device-login", onNewDeviceLogin);
+    socket?.on("security:session-revoked", onSessionRevoked);
+    socket?.on("server:restarting", onServerRestarting);
+    socket?.on("user:updated", onUserUpdated);
+    socket?.on("connect", onReconnectFlush);
+    return () => {
+      socket?.off("db:change", onDbChangeEvt);
+      socket?.off("presence:snapshot", onSnapshot);
+      socket?.off("presence:update", onPresence);
+      socket?.off("devices:online-count", onOnlineDevices);
+      socket?.off("message:new", onNewMsgGlobal);
+      socket?.off("call:incoming", onCallIncoming);
+      socket?.off("call:error", onCallError);
+      socket?.off("security:new-device-login", onNewDeviceLogin);
+      socket?.off("security:session-revoked", onSessionRevoked);
+      socket?.off("server:restarting", onServerRestarting);
+      socket?.off("user:updated", onUserUpdated);
+      socket?.off("connect", onReconnectFlush);
+    };
+  }, [me?.id, pushToast]);
+
+  const startCall = async (chat, callType) => {
+    const socket = getSocket();
+    if (!socket) return;
+
+    const participantsInfo = {};
+    if (chat.type === "group") {
+      const detail = await api.getChat(chat.id).catch(() => null);
+      (detail?.members || []).forEach((u) => { participantsInfo[u.id] = u; });
+    } else if (chat.otherUser) {
+      participantsInfo[chat.otherUser.id] = chat.otherUser;
+    }
+
+    const onRinging = ({ callId }) => {
+      setActiveCall({
+        callId, chatId: chat.id, callType,
+        isGroup: chat.type === "group", groupName: chat.name,
+        existingParticipants: [], participantsInfo,
+      });
+      socket.off("call:ringing", onRinging);
+    };
+    socket.on("call:ringing", onRinging);
+    socket.emit("call:invite", { chatId: chat.id, callType });
+  };
+
+  // Thin wrappers so the Voice Assistant (which only has a chatId from the AI's
+  // intent parsing, not a full chat object) can reuse the same navigation/call logic.
+  const confirmAiAction = async (actionId) => {
+    try { await api.aiConfirmAction(actionId); } catch (e) { alert(e.message); }
+    setPendingAiAction(null);
+  };
+  const cancelAiAction = async (actionId) => {
+    await api.aiCancelAction(actionId).catch(() => {});
+    setPendingAiAction(null);
+  };
+
+  const openChatById = async (chatId) => {
+    const chat = await api.getChat(chatId).catch(() => null);
+    if (chat) { setActiveChat(chat); setScreen("chat"); }
+  };
+  const startCallById = async (chatId, callType) => {
+    const chat = await api.getChat(chatId).catch(() => null);
+    if (chat) startCall(chat, callType);
+  };
+
+  // Backend auto-generates a baseline summary right when the call ends (see server.js's
+  // call:end handler), but it's async, so we poll briefly for it to land.
+  const endActiveCall = async () => {
+    const callId = activeCall?.callId;
+    setActiveCall(null);
+    if (!callId) return;
+
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await new Promise((r) => setTimeout(r, 800));
+      const summary = await api.aiGetCallSummary(callId).catch(() => null);
+      if (summary) { setPostCallSummary(summary); return; }
+    }
+  };
+
+  const acceptCall = async () => {
+    if (!incomingCall) return;
+    const socket = getSocket();
+    const { chatId, callId, callType, isGroup, groupName, fromUserId, fromName } = incomingCall;
+
+    const detail = await api.getChat(chatId).catch(() => null);
+    const participantsInfo = {};
+    if (detail?.members) detail.members.forEach((u) => { participantsInfo[u.id] = u; });
+    else participantsInfo[fromUserId] = { name: fromName };
+
+    const onJoined = ({ callId: cid, callType: ct, participants }) => {
+      if (cid !== callId) return;
+      setActiveCall({ callId: cid, chatId, callType: ct, isGroup, groupName, existingParticipants: participants, participantsInfo });
+      socket.off("call:joined", onJoined);
+    };
+    socket.on("call:joined", onJoined);
+    socket.emit("call:accept", { callId });
+    setIncomingCall(null);
+  };
+
+  const rejectCall = () => {
+    if (!incomingCall) return;
+    getSocket()?.emit("call:reject", { callId: incomingCall.callId });
+    setIncomingCall(null);
+  };
+
+  const logout = () => {
+    api.logoutLocal();
+    disconnectSocket();
+    setMe(null);
+    setScreen("home");
+  };
+
+  const Frame = ({ children }) => (
+    <div style={{ width: "100%", height: "100vh", background: T.card, overflow: "hidden", position: "relative" }}>
+      {children}
+    </div>
+  );
+
+  if (!me) return <Frame><LoginScreen T={T} onLoggedIn={setMe} /></Frame>;
+  if (locked) return <Frame><AppLockScreen T={T} onUnlock={() => setLocked(false)} /></Frame>;
+
+  return (
+    <Frame>
+      {screen === "home" && (
+        <HomeScreen
+          T={T} presence={presence} me={me}
+          connState={connState} myOnlineDevices={myOnlineDevices}
+          onOpenLiveModal={() => setLiveModalOpen(true)}
+          onOpenChat={(c) => { setActiveChat(c); setScreen("chat"); }}
+          onOpenAI={() => setScreen("ai")}
+          onOpenProfile={() => setScreen("profile")}
+          onOpenCreateGroup={() => setScreen("creategroup")}
+          onOpenVoice={() => setVoiceOpen(true)}
+          onOpenCommunities={() => setScreen("communities")}
+          onOpenChannels={() => setScreen("channels")}
+          onOpenBusiness={() => setScreen("business")}
+          onOpenContacts={() => setScreen("contacts")}
+          onOpenStatus={(payload) => {
+            if (payload.type === "compose") { setScreen("statusCompose"); return; }
+            setStatusView(payload);
+            setScreen("statusView");
+          }}
+          onOpenEvents={() => setScreen("events")}
+          onOpenNotifications={() => setScreen("notifications")}
+          onOpenGlobalSearch={() => setScreen("globalsearch")}
+          onOpenPayments={() => setScreen("payments")}
+          onOpenAssistant={() => setScreen("aiAssistant")}
+          onOpenTasks={() => setScreen("tasks")}
+          onOpenNotes={() => setScreen("notes")}
+        />
+      )}
+      {screen === "chat" && activeChat && (
+        <ChatScreen T={T} chat={activeChat} me={me} presence={presence} lastSeen={lastSeen} connState={connState} onOpenLiveModal={() => setLiveModalOpen(true)} onNotify={pushToast} onBack={() => setScreen("home")} onStartCall={startCall} />
+      )}
+      {screen === "ai" && (
+        <AIScreen
+          T={T} onBack={() => setScreen("home")}
+          onOpenChat={async (chatId) => {
+            const chat = await api.getChat(chatId).catch(() => null);
+            if (chat) { setActiveChat(chat); setScreen("chat"); }
+          }}
+        />
+      )}
+      {screen === "profile" && (
+        <ProfileScreen
+          T={T} dark={dark} setDark={setDark} me={me} setMe={setMe} onBack={() => setScreen("home")} onLogout={logout}
+          onOpenDevices={() => setScreen("devices")} onOpenBackup={() => setScreen("backup")}
+          onOpenPrivacyDashboard={() => setScreen("privacyDashboard")}
+          onOpenAppLock={() => setScreen("appLockSetup")}
+          onOpenHiddenChats={() => setScreen("hiddenChats")}
+          onOpenPrivacyControls={() => setScreen("privacyControls")}
+          onOpenBlocked={() => setScreen("blocked")}
+        />
+      )}
+      {screen === "creategroup" && (
+        <CreateGroupScreen T={T} onBack={() => setScreen("home")} onCreated={(g) => { setActiveChat(g); setScreen("chat"); }} />
+      )}
+      {screen === "devices" && <DeviceManagerScreen T={T} onBack={() => setScreen("profile")} />}
+      {screen === "backup" && <BackupScreen T={T} onBack={() => setScreen("profile")} />}
+      {screen === "privacyDashboard" && <PrivacyDashboardScreen T={T} onBack={() => setScreen("profile")} />}
+      {screen === "appLockSetup" && <AppLockSetupScreen T={T} onBack={() => setScreen("profile")} />}
+      {screen === "hiddenChats" && (
+        <HiddenChatsScreen T={T} onBack={() => setScreen("profile")} onOpenChat={(c) => { setActiveChat(c); setScreen("chat"); }} />
+      )}
+      {screen === "privacyControls" && <PrivacyControlsScreen T={T} onBack={() => setScreen("profile")} />}
+      {screen === "blocked" && <BlockedUsersScreen T={T} onBack={() => setScreen("profile")} />}
+
+      {screen === "communities" && (
+        <CommunitiesScreen T={T} onBack={() => setScreen("home")} onOpenCommunity={(id) => { setActiveCommunityId(id); setScreen("communityDetail"); }} />
+      )}
+      {screen === "contacts" && (
+        <ContactsScreen T={T} onBack={() => setScreen("home")} onOpenChat={(c) => { setActiveChat(c); setScreen("chat"); }} />
+      )}
+      {screen === "statusCompose" && (
+        <StatusComposerScreen T={T} onBack={() => setScreen("home")} onPosted={() => setScreen("home")} />
+      )}
+      {screen === "statusView" && statusView && (
+        <StatusViewerScreen
+          T={T}
+          isMine={statusView.type === "mine"}
+          userId={statusView.userId}
+          onBack={() => setScreen("home")}
+          onDeleted={() => {}}
+        />
+      )}
+      {screen === "communityDetail" && activeCommunityId && (
+        <CommunityDetailScreen
+          T={T} communityId={activeCommunityId} me={me} onBack={() => setScreen("communities")}
+          onOpenGroup={(chatId) => openChatById(chatId).then(() => setScreen("chat"))}
+        />
+      )}
+      {screen === "channels" && (
+        <ChannelsScreen T={T} onBack={() => setScreen("home")} onOpenChannel={(id) => { setActiveChannelId(id); setScreen("channelDetail"); }} />
+      )}
+      {screen === "channelDetail" && activeChannelId && (
+        <ChannelDetailScreen T={T} channelId={activeChannelId} me={me} onBack={() => setScreen("channels")} />
+      )}
+      {screen === "business" && (
+        <BusinessHubScreen
+          T={T} onBack={() => setScreen("home")}
+          onOpenDashboard={(id) => { setActiveBusinessId(id); setScreen("businessDashboard"); }}
+          onOpenProfile={(id) => { setActiveBusinessId(id); setScreen("businessProfile"); }}
+        />
+      )}
+      {screen === "businessProfile" && activeBusinessId && (
+        <BusinessProfileScreen T={T} businessId={activeBusinessId} onBack={() => setScreen("business")} onOpenChat={(chatId) => openChatById(chatId).then(() => setScreen("chat"))} />
+      )}
+      {screen === "businessDashboard" && activeBusinessId && (
+        <BusinessDashboardScreen T={T} businessId={activeBusinessId} onBack={() => setScreen("business")} />
+      )}
+      {screen === "events" && <EventsScreen T={T} onBack={() => setScreen("home")} />}
+      {screen === "notifications" && <NotificationsScreen T={T} onBack={() => setScreen("home")} />}
+      {screen === "globalsearch" && (
+        <GlobalSearchScreen
+          T={T} onBack={() => setScreen("home")}
+          onOpenCommunity={(id) => { setActiveCommunityId(id); setScreen("communityDetail"); }}
+          onOpenChannel={(id) => { setActiveChannelId(id); setScreen("channelDetail"); }}
+          onOpenBusiness={(id) => { setActiveBusinessId(id); setScreen("businessProfile"); }}
+        />
+      )}
+
+      {screen === "payments" && (
+        <PaymentsHomeScreen T={T} onBack={() => setScreen("home")} onNav={(s) => setScreen(s)} />
+      )}
+      {screen === "sendMoney" && (
+        <SendMoneyScreen T={T} onBack={() => { setSendMoneyPrefill(null); setScreen("payments"); }} prefill={sendMoneyPrefill} />
+      )}
+      {screen === "receiveMoney" && <ReceiveMoneyScreen T={T} onBack={() => setScreen("payments")} />}
+      {screen === "scanQR" && (
+        <ScanQRScreen
+          T={T} onBack={() => setScreen("payments")}
+          onResolved={(resolved) => {
+            setSendMoneyPrefill({ userId: resolved.userId, name: resolved.name, amount: resolved.suggestedAmount, note: resolved.suggestedNote });
+            setScreen("sendMoney");
+          }}
+        />
+      )}
+      {screen === "transactionHistory" && (
+        <TransactionHistoryScreen T={T} onBack={() => setScreen("payments")} onOpenDetail={(id) => { setActiveTransactionId(id); setScreen("transactionDetail"); }} />
+      )}
+      {screen === "transactionDetail" && activeTransactionId && (
+        <TransactionDetailScreen T={T} transactionId={activeTransactionId} me={me} onBack={() => setScreen("transactionHistory")} />
+      )}
+      {screen === "paymentRequests" && (
+        <PaymentRequestsScreen
+          T={T} onBack={() => setScreen("payments")}
+          onPayRequest={(req) => {
+            setSendMoneyPrefill({ userId: req.requesterId, name: req.requesterName || "Recipient", amount: req.amount, note: req.note, requestId: req.id });
+            setScreen("sendMoney");
+          }}
+        />
+      )}
+      {screen === "splitBills" && <SplitBillScreen T={T} onBack={() => setScreen("payments")} />}
+
+      {screen === "aiAssistant" && (
+        <AIAssistantScreen
+          T={T} onBack={() => setScreen("home")}
+          onOpenSettings={() => setScreen("aiSettings")}
+          onActionProposed={(action) => setPendingAiAction(action)}
+        />
+      )}
+      {screen === "aiSettings" && <AISettingsScreen T={T} onBack={() => setScreen("aiAssistant")} />}
+      {screen === "tasks" && <TasksScreen T={T} onBack={() => setScreen("home")} />}
+      {screen === "notes" && <NotesScreen T={T} onBack={() => setScreen("home")} />}
+      {screen === "aiDailySummary" && <AIDailySummaryScreen T={T} onBack={() => setScreen("home")} />}
+      {screen === "aiPlanner" && <AIPlannerScreen T={T} onBack={() => setScreen("home")} />}
+
+      <AIConfirmationModal T={T} action={pendingAiAction} onConfirm={confirmAiAction} onCancel={cancelAiAction} />
+
+      <IncomingCallModal T={T} incoming={incomingCall} onAccept={acceptCall} onReject={rejectCall} />
+      {voiceOpen && (
+        <VoiceAssistantModal
+          T={T} onClose={() => setVoiceOpen(false)}
+          onOpenChat={openChatById}
+          onStartCall={startCallById}
+        />
+      )}
+      {activeCall && (
+        <CallScreen
+          T={T} call={activeCall} me={me}
+          participantsInfo={activeCall.participantsInfo}
+          onEnd={() => endActiveCall()}
+        />
+      )}
+      {postCallSummary && (
+        <PostCallSummaryModal T={T} summary={postCallSummary} onClose={() => setPostCallSummary(null)} />
+      )}
+      <LiveStatusModal
+        T={T}
+        open={liveModalOpen}
+        onClose={() => setLiveModalOpen(false)}
+        connState={connState}
+        onlineCount={presence.size}
+        myOnlineDevices={myOnlineDevices}
+        dbEvents={dbEvents}
+      />
+      <ToastStack toasts={toasts} onDismiss={dismissToast} />
+    </Frame>
+  );
+}
+

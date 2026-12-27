@@ -1,0 +1,28 @@
+# Render Blueprint: one web service runs the API, Socket.IO real-time server, and built frontend.
+services:
+  - type: web
+    name: chatnova
+    runtime: node
+    plan: starter # persistent disk needs a paid plan; free plan loses data on restart
+    buildCommand: npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    disk:
+      name: chatnova-data
+      mountPath: /opt/render/project/src/backend/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: NODE_VERSION
+        value: 24
+      - key: RP_ID # set to your final domain, e.g. chatnova.onrender.com
+        value: chatnova.onrender.com
+      - key: RP_ORIGIN
+        value: https://chatnova.onrender.com

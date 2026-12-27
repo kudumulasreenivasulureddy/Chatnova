@@ -1,0 +1,2 @@
+import express from 'express'; import {requireAuth} from '../middleware/auth.js'; import {createSession,listSessions} from '../services/arvr/arvrService.js';
+const r=express.Router();r.use(requireAuth);r.get('/sessions',async(req,res)=>res.json({data:await listSessions(req.userId)}));r.post('/sessions',async(req,res)=>{try{res.status(201).json(await createSession(req.userId,req.body||{}));}catch(e){res.status(400).json({error:e.message})}});export default r;

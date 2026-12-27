@@ -1,0 +1,67 @@
+# Full production stack: Chatnova Realtime Server + PostgreSQL 16 + Redis 7
+# Start everything with: docker compose up --build
+services:
+  chatnova:
+    build: .
+    container_name: chatnova-realtime
+    restart: unless-stopped
+    ports:
+      - "4000:4000"
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      HOST: 0.0.0.0
+      JWT_SECRET: ${JWT_SECRET:-change-this-jwt-secret-in-production}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-change-this-refresh-secret-in-production}
+      SQLITE_DB_PATH: /app/backend/data/chatnova.db
+      DATABASE_URL: postgres://chatnova:${POSTGRES_PASSWORD:-chatnova_dev_pass}@postgres:5432/chatnova
+      REDIS_URL: redis://redis:6379
+    volumes:
+      - chatnova_data:/app/backend/data
+      - chatnova_uploads:/app/backend/uploads
+      - chatnova_backups:/app/backend/backups
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: chatnova-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: chatnova
+      POSTGRES_USER: chatnova
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-chatnova_dev_pass}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chatnova -d chatnova"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: chatnova-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  chatnova_data:
+  chatnova_uploads:
+  chatnova_backups:
+  postgres_data:
+  redis_data:

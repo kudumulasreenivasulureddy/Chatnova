@@ -1,0 +1,2 @@
+import { db } from '../../db.js';
+export async function getSystemHealth(){ const started=Date.now(); await db.read(); return {ok:true,checkedAt:new Date().toISOString(),latencyMs:Date.now()-started,database:{ok:true,users:db.data.users.length,messages:db.data.messages.length},features:{payments:!!db.data.transactions,ai:!!db.data.aiUsage,developerPlatform:!!db.data.apps,arvrReady:true,watchReady:true},env:{node:process.version,port:process.env.PORT||4000}}; }

@@ -1,0 +1,9 @@
+{
+  "name":"Chatnova",
+  "short_name":"Chatnova",
+  "start_url":"/",
+  "display":"standalone",
+  "background_color":"#ffffff",
+  "theme_color":"#25D366",
+  "icons":[]
+}

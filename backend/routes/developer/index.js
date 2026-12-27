@@ -1,0 +1,12 @@
+import express from 'express';
+import { requireAuth } from '../../middleware/auth.js';
+import { availableScopes, ensureDeveloper, createApp, listApps, issueKey, rotateKey, revokeKey } from '../../services/devplatform/developerService.js';
+const router=express.Router(); router.use(requireAuth);
+router.get('/scopes',(req,res)=>res.json({scopes:availableScopes()}));
+router.get('/me',async(req,res)=>res.json(await ensureDeveloper(req.userId)));
+router.get('/apps',async(req,res)=>res.json({apps:await listApps(req.userId)}));
+router.post('/apps',async(req,res)=>{try{res.status(201).json(await createApp(req.userId,req.body||{}));}catch(e){res.status(400).json({error:e.message})}});
+router.post('/apps/:appId/keys',async(req,res)=>{try{res.status(201).json(await issueKey(req.userId,req.params.appId));}catch(e){res.status(400).json({error:e.message})}});
+router.post('/keys/:keyId/rotate',async(req,res)=>{try{res.json(await rotateKey(req.userId,req.params.keyId));}catch(e){res.status(400).json({error:e.message})}});
+router.post('/keys/:keyId/revoke',async(req,res)=>{try{res.json(await revokeKey(req.userId,req.params.keyId));}catch(e){res.status(400).json({error:e.message})}});
+export default router;

@@ -1,0 +1,25 @@
+import express from 'express';
+import { requireAuth } from '../../middleware/auth.js';
+import { requirePermission, requireAnyAdminRole, ALL_ROLES } from '../../services/admin/adminAuthService.js';
+import { getAnalytics } from '../../services/admin/analyticsService.js';
+import { getSystemHealth } from '../../services/admin/systemHealthService.js';
+import { listAdminAuditLog } from '../../services/admin/adminAuditService.js';
+import { readRecentLogs } from '../../services/observability/logger.js';
+import { db } from '../../db.js';
+import { grantRole, revokeRole, listAdmins } from '../../services/admin/roleManagementService.js';
+import { listReportsForAdmin, adminResolveReport, adminRejectReport } from '../../services/admin/moderationService.js';
+const router=express.Router(); router.use(requireAuth);
+router.get('/me',requireAnyAdminRole(),async(req,res)=>res.json({userId:req.userId,role:req.adminRole,roles:ALL_ROLES}));
+router.get('/analytics',requirePermission('analytics.view'),async(req,res)=>res.json(await getAnalytics()));
+router.get('/health',requirePermission('health.view'),async(req,res)=>res.json(await getSystemHealth()));
+router.get('/audit',requirePermission('audit.view'),async(req,res)=>res.json(await listAdminAuditLog({page:Number(req.query.page)||1,limit:Math.min(Number(req.query.limit)||50,100)})));
+router.get('/logs',requirePermission('health.view'),async(req,res)=>res.json({logs:await readRecentLogs(Number(req.query.limit)||100)}));
+
+router.get('/admins',requirePermission('admins.view'),async(req,res)=>res.json({admins:await listAdmins()}));
+router.post('/admins/:userId/role',requirePermission('admins.manage'),async(req,res)=>{try{res.json(await grantRole(req.userId,req.params.userId,req.body?.role));}catch(e){res.status(400).json({error:e.message});}});
+router.delete('/admins/:userId/role',requirePermission('admins.manage'),async(req,res)=>{try{res.json(await revokeRole(req.userId,req.params.userId));}catch(e){res.status(400).json({error:e.message});}});
+router.get('/reports',requirePermission('moderation.view'),async(req,res)=>res.json(await listReportsForAdmin({status:req.query.status,targetType:req.query.targetType})));
+router.post('/reports/:id/resolve',requirePermission('moderation.resolve'),async(req,res)=>{try{res.json(await adminResolveReport(req.userId,req.params.id,req.body?.resolution||'resolved'));}catch(e){res.status(400).json({error:e.message});}});
+router.post('/reports/:id/reject',requirePermission('moderation.resolve'),async(req,res)=>{try{res.json(await adminRejectReport(req.userId,req.params.id,req.body?.resolution||'rejected'));}catch(e){res.status(400).json({error:e.message});}});
+router.get('/users',requirePermission('users.view'),async(req,res)=>{await db.read();res.json({users:db.data.users.map(u=>({id:u.id,name:u.name,phone:u.phone,accountStatus:u.accountStatus,adminRole:u.adminRole,createdAt:u.createdAt}))})});
+export default router;

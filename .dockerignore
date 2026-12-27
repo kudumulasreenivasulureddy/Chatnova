@@ -1,0 +1,17 @@
+node_modules
+frontend/node_modules
+backend/node_modules
+frontend/dist
+.git
+.env
+backend/.env
+backend/data/db.json
+backend/data/*.db
+backend/data/*.db-wal
+backend/data/*.db-shm
+backend/uploads/*
+!backend/uploads/.gitkeep
+backend/backups/*
+!backend/backups/.gitkeep
+backend/logs
+*.log

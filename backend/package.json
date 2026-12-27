@@ -1,0 +1,20 @@
+{
+  "name": "chatnova-backend",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Backend for Chatnova — Express REST API + Socket.IO real-time messaging",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "dependencies": {
+    "@simplewebauthn/server": "^10.0.1",
+    "cors": "^2.8.5",
+    "express": "^4.19.2",
+    "jsonwebtoken": "^9.0.2",
+    "lowdb": "^7.0.1",
+    "multer": "^1.4.5-lts.1",
+    "socket.io": "^4.7.5",
+    "uuid": "^9.0.1"
+  }
+}

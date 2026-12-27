@@ -1,0 +1,467 @@
+import { Router } from "express";
+import { db, uuid } from "../db.js";
+import { requireAuth } from "../middleware/auth.js";
+import { analyzeMessage, classifyMessage } from "../services/ai/safetyService.js";
+import { isHiddenFor } from "../services/security/hiddenChatService.js";
+import { isBlockedEitherWay } from "../services/security/blockService.js";
+import { canSee } from "../services/security/privacyService.js";
+import { computeExpiresAt } from "../services/security/disappearingService.js";
+import { emitToChatMembers, emitToUser, isUserOnline } from "../realtime/realtimeServer.js";
+
+const router = Router();
+router.use(requireAuth);
+
+function chatSummary(chat, userId) {
+  const chatMessages = db.data.messages
+    .filter((m) => m.chatId === chat.id)
+    .sort((a, b) => a.time - b.time);
+  const lastMessage = chatMessages[chatMessages.length - 1] || null;
+  const unread = chatMessages.filter((m) => m.from !== userId && m.status !== "seen").length;
+
+  const base = {
+    isSecret: !!chat.isSecret,
+    disappearing: chat.disappearing || { enabled: false, durationMs: null },
+    pinnedMessageId: chat.pinnedMessageId || null,
+    wallpaper: chat.wallpaper || null,
+  };
+  if (chat.type === "group") {
+    return { id: chat.id, type: "group", name: chat.name, memberCount: chat.members.length, lastMessage, unread, inviteCode: chat.inviteCode || null, ...base };
+  }
+  const otherId = chat.members.find((m) => m !== userId);
+  const otherUser = db.data.users.find((u) => u.id === otherId);
+  return { id: chat.id, type: "personal", otherUser, lastMessage, unread, ...base };
+}
+
+// GET /api/chats — excludes hidden chats (V4: Hidden Chats never appear in the normal list)
+router.get("/", async (req, res) => {
+  await db.read();
+  const myChats = db.data.chats.filter((c) => c.members.includes(req.userId) && !isHiddenFor(c, req.userId));
+  res.json(myChats.map((c) => chatSummary(c, req.userId)));
+});
+
+// POST /api/chats/group  { name, memberIds: [], isSecret? }
+// V4: honors each invitee's "whoCanAddToGroups" privacy setting and drops blocked pairs.
+router.post("/group", async (req, res) => {
+  await db.read();
+  const { name, memberIds = [], isSecret } = req.body;
+  if (!name || !name.trim()) return res.status(400).json({ error: "Group name required" });
+
+  const allowedMembers = [];
+  for (const id of memberIds) {
+    if (await isBlockedEitherWay(req.userId, id)) continue;
+    if (!canSee(req.userId, id, "whoCanAddToGroups")) continue;
+    allowedMembers.push(id);
+  }
+
+  const members = Array.from(new Set([req.userId, ...allowedMembers]));
+  const group = {
+    id: uuid(), type: "group", name: name.trim(), members, createdAt: Date.now(),
+    hiddenBy: [], isSecret: !!isSecret, disappearing: { enabled: false, durationMs: null },
+    inviteCode: uuid().slice(0, 8), pinnedMessageId: null, wallpaper: null,
+  };
+  db.data.chats.push(group);
+  await db.write();
+  members.forEach((uid) => emitToUser(uid, "chat:new", chatSummary(group, uid)));
+  res.status(201).json({ ...chatSummary(group, req.userId), skippedMembers: memberIds.length - allowedMembers.length });
+});
+
+// GET /api/chats/:id — full detail (members resolved) — used for group headers
+router.get("/:id", async (req, res) => {
+  await db.read();
+  const chat = db.data.chats.find((c) => c.id === req.params.id);
+  if (!chat || !chat.members.includes(req.userId)) return res.status(404).json({ error: "Chat not found" });
+  const members = chat.members.map((id) => db.data.users.find((u) => u.id === id)).filter(Boolean);
+  res.json({ ...chatSummary(chat, req.userId), members });
+});
+
+// GET /api/chats/:id/messages
+router.get("/:id/messages", async (req, res) => {
+  await db.read();
+  const chat = db.data.chats.find((c) => c.id === req.params.id);
+  if (!chat || !chat.members.includes(req.userId)) return res.status(404).json({ error: "Chat not found" });
+  const messages = db.data.messages.filter((m) => m.chatId === chat.id).sort((a, b) => a.time - b.time);
+  res.json(messages);
+});
+
+// POST /api/chats/:id/messages  { text, kind?, fileUrl?, cipher? }
+// V4 additions: block enforcement, whoCanMessage enforcement, disappearing-message expiry,
+// and Secret Chat ciphertext passthrough (server stores/relays `cipher`, never plaintext).
+router.post("/:id/messages", async (req, res) => {
+  await db.read();
+  const chat = db.data.chats.find((c) => c.id === req.params.id);
+  if (!chat || !chat.members.includes(req.userId)) return res.status(404).json({ error: "Chat not found" });
+
+  if (chat.type === "personal") {
+    const otherId = chat.members.find((m) => m !== req.userId);
+    if (await isBlockedEitherWay(req.userId, otherId)) {
+      return res.status(403).json({ error: "You can't message this user" });
+    }
+    if (!canSee(req.userId, otherId, "whoCanMessage")) {
+      return res.status(403).json({ error: "This user isn't accepting messages from you" });
+    }
+  }
+
+  const { text, kind, fileUrl, scheduledFor, cipher, location, poll, liveDurationMs, clientTempId } = req.body;
+  if (kind === "poll") {
+    if (!poll?.question?.trim() || !Array.isArray(poll.options) || poll.options.filter((o) => o?.trim()).length < 2) {
+      return res.status(400).json({ error: "A poll needs a question and at least 2 options" });
+    }
+  } else if (kind === "live_location") {
+    if (!location) return res.status(400).json({ error: "Starting location required" });
+  } else if (!text?.trim() && !fileUrl && !cipher && !(kind === "location" && location)) {
+    return res.status(400).json({ error: "Message text, file, location, or cipher payload required" });
+  }
+
+  // @mentions: for group chats, match "@Name" in the text against current member names
+  // (case-insensitive, longest-name-first so "Ravi Kumar" wins over "Ravi" when both exist).
+  let mentions = [];
+  if (chat.type === "group" && !chat.isSecret && text?.trim()) {
+    const memberUsers = chat.members.map((id) => db.data.users.find((u) => u.id === id)).filter(Boolean);
+    const sorted = [...memberUsers].sort((a, b) => (b.name?.length || 0) - (a.name?.length || 0));
+    const lowerText = text.toLowerCase();
+    for (const u of sorted) {
+      if (u.name && lowerText.includes(`@${u.name.toLowerCase()}`)) mentions.push(u.id);
+    }
+  }
+
+  // Secret Chats: the client encrypts client-side (Web Crypto ECDH+AES-GCM, see
+  // frontend/src/crypto.js) and sends `cipher: { iv, ciphertext }`. The server stores
+  // and relays this opaque blob only — it CANNOT decrypt it (no private key exists
+  // server-side). `text` is intentionally left empty for secret-chat messages.
+  const now = Date.now();
+  const otherOnlineMembers = chat.members.filter((m) => m !== req.userId && isUserOnline(m));
+  const message = {
+    id: uuid(),
+    clientTempId: clientTempId || null,
+    chatId: chat.id,
+    from: req.userId,
+    text: chat.isSecret ? "" : (text?.trim() || ""),
+    kind: kind || "text",
+    fileUrl: fileUrl || null,
+    location: (kind === "location" || kind === "live_location") ? location : null,
+    liveUntil: kind === "live_location" ? now + Math.min(Math.max(Number(liveDurationMs) || 15 * 60 * 1000, 60 * 1000), 8 * 60 * 60 * 1000) : null,
+    poll: kind === "poll" ? {
+      question: poll.question.trim(),
+      options: poll.options.filter((o) => o?.trim()).map((o) => ({ id: uuid(), text: o.trim(), votes: [] })),
+    } : null,
+    cipher: chat.isSecret ? (cipher || null) : null,
+    time: now,
+    updatedAt: now,
+    status: otherOnlineMembers.length > 0 ? "delivered" : "sent",
+    deliveredTo: otherOnlineMembers,
+    seenBy: [],
+    reactions: {},
+    starredBy: [],
+    mentions,
+    forwardedFrom: null,
+    scheduledFor: scheduledFor || null,
+    expiresAt: computeExpiresAt(chat),
+  };
+  db.data.messages.push(message);
+  await db.write();
+
+  emitToChatMembers(chat, "message:new", message);
+  res.status(201).json(message);
+
+  // --- V3 AI: automatic spam/scam detection + message classification ---
+  // Skipped entirely for Secret Chats — the server never sees plaintext for them,
+  // so there is nothing for the AI to analyze (this is a direct consequence of real
+  // E2EE, not an oversight).
+  if (!chat.isSecret && message.kind === "text" && message.text) {
+    analyzeAndClassify(chat.id, message.id, message.text, req.app.get("io")).catch((e) =>
+      console.error("[AI background analysis] failed:", e.message)
+    );
+  }
+});
+
+async function analyzeAndClassify(chatId, messageId, text, io) {
+  const [safety, classification] = await Promise.all([analyzeMessage(text), classifyMessage(text)]);
+
+  await db.read();
+  const msg = db.data.messages.find((m) => m.id === messageId);
+  if (!msg) return; // deleted before analysis finished
+
+  msg.spamScore = safety.spamScore;
+  msg.isSuspicious = safety.isSuspicious;
+  msg.spamReasons = safety.reasons;
+  msg.category = classification.category;
+  msg.updatedAt = Date.now();
+  await db.write();
+
+  const chat = db.data.chats.find((c) => c.id === chatId);
+  if (chat) emitToChatMembers(chat, "message:update", msg);
+  else io.to(chatId).emit("message:update", msg);
+}
+
+// PATCH /api/chats/:chatId/messages/:msgId  { text? , reaction? }
+router.patch("/:chatId/messages/:msgId", async (req, res) => {
+  await db.read();
+  const chat = db.data.chats.find((c) => c.id === req.params.chatId);
+  if (!chat || !chat.members.includes(req.userId)) return res.status(404).json({ error: "Chat not found" });
+  const msg = db.data.messages.find((m) => m.id === req.params.msgId && m.chatId === chat.id);
+  if (!msg) return res.status(404).json({ error: "Message not found" });
+
+  const { text, reaction, star } = req.body;
+  if (text !== undefined) {
+    if (msg.from !== req.userId) return res.status(403).json({ error: "Can only edit your own messages" });
+    msg.text = text.trim();
+    msg.edited = true;
+  }
+  if (reaction !== undefined) {
+    msg.reactions ||= {};
+    if (msg.reactions[req.userId] === reaction) delete msg.reactions[req.userId];
+    else msg.reactions[req.userId] = reaction;
+  }
+  if (star !== undefined) {
+    msg.starredBy ||= [];
+    const has = msg.starredBy.includes(req.userId);
+    if (star && !has) msg.starredBy.push(req.userId);
+    if (!star && has) msg.starredBy = msg.starredBy.filter((id) => id !== req.userId);
+  }
+  if (text !== undefined || reaction !== undefined) {
+    msg.updatedAt = Date.now();
+    await db.write();
+    emitToChatMembers(chat, "message:update", msg);
+  } else {
+    await db.write();
+  }
+  res.json(msg);
+});
+
+// DELETE /api/chats/:chatId/messages/:msgId
+router.delete("/:chatId/messages/:msgId", async (req, res) => {
+  await db.read();
+  const chat = db.data.chats.find((c) => c.id === req.params.chatId);
+  if (!chat || !chat.members.includes(req.userId)) return res.status(404).json({ error: "Chat not found" });
+  const msg = db.data.messages.find((m) => m.id === req.params.msgId && m.chatId === chat.id);
+  if (!msg) return res.status(404).json({ error: "Message not found" });
+  if (msg.from !== req.userId) return res.status(403).json({ error: "Can only delete your own messages" });
+
+  db.data.messages = db.data.messages.filter((m) => m.id !== msg.id);
+  await db.write();
+  emitToChatMembers(chat, "message:delete", { id: msg.id, chatId: chat.id });
+  res.json({ ok: true });
+});
+
+// POST /api/chats/:id/seen — mark messages as seen by me.
+// V4: honors MY OWN "readReceipts" privacy setting — if I've turned read receipts off,
+// my seen-status is tracked internally (for my own unread counts) but never broadcast
+// to the sender, matching "if you turn off read receipts, others can't see yours either."
+router.post("/:id/seen", async (req, res) => {
+  await db.read();
+  const chat = db.data.chats.find((c) => c.id === req.params.id);
+  if (!chat || !chat.members.includes(req.userId)) return res.status(404).json({ error: "Chat not found" });
+
+  const me = db.data.users.find((u) => u.id === req.userId);
+  const receiptsVisible = (me?.privacySettings?.readReceipts || "everyone") !== "nobody";
+
+  const updated = [];
+  db.data.messages.forEach((m) => {
+    if (m.chatId === chat.id && m.from !== req.userId && !m.seenBy.includes(req.userId)) {
+      m.seenBy.push(req.userId);
+      if (receiptsVisible) {
+        m.status = "seen";
+        m.updatedAt = Date.now();
+      }
+      updated.push(m);
+    }
+  });
+  await db.write();
+  if (receiptsVisible) updated.forEach((m) => emitToChatMembers(chat, "message:update", m));
+  res.json({ ok: true, updated: updated.length });
+});
+
+// GET /api/chats/meta/search?q= — excludes hidden chats (V4: hidden-chat search leakage prevention)
+router.get("/meta/search", async (req, res) => {
+  await db.read();
+  const q = (req.query.q || "").toLowerCase().trim();
+  const { userId } = req;
+  if (!q) return res.json([]);
+
+  const myChats = db.data.chats.filter((c) => c.members.includes(userId) && !isHiddenFor(c, userId));
+  const results = [];
+  for (const chat of myChats) {
+    const summary = chatSummary(chat, userId);
+    const label = chat.type === "group" ? chat.name : summary.otherUser?.name;
+    const nameHit = label?.toLowerCase().includes(q);
+    const chatMessages = db.data.messages.filter((m) => m.chatId === chat.id).sort((a, b) => b.time - a.time);
+    // Secret chat messages have no server-readable `text` (see POST /:id/messages), so
+    // they simply can't match a text search — another direct, honest consequence of E2EE.
+    const matchedMsg = chatMessages.find((m) => m.text?.toLowerCase().includes(q));
+    if (nameHit || matchedMsg) results.push({ chatId: chat.id, label, matchedMsg: matchedMsg || null, type: chat.type });
+  }
+  res.json(results);
+});
+
+// POST /api/chats/:chatId/messages/:msgId/forward  { toChatIds: [chatId, ...] }
+// Copies a message's content into one or more other chats the user is a member of.
+router.post("/:chatId/messages/:msgId/forward", async (req, res) => {
+  await db.read();
+  const sourceChat = db.data.chats.find((c) => c.id === req.params.chatId);
+  if (!sourceChat || !sourceChat.members.includes(req.userId)) return res.status(404).json({ error: "Chat not found" });
+  const original = db.data.messages.find((m) => m.id === req.params.msgId && m.chatId === sourceChat.id);
+  if (!original) return res.status(404).json({ error: "Message not found" });
+  if (sourceChat.isSecret) return res.status(403).json({ error: "Secret Chat messages can't be forwarded" });
+
+  const { toChatIds = [] } = req.body;
+  const io = req.app.get("io");
+  const created = [];
+  for (const targetId of toChatIds) {
+    const target = db.data.chats.find((c) => c.id === targetId);
+    if (!target || !target.members.includes(req.userId) || target.isSecret) continue;
+
+    const now = Date.now();
+    const otherOnline = target.members.filter((m) => m !== req.userId && isUserOnline(m));
+    const forwarded = {
+      id: uuid(), chatId: target.id, from: req.userId,
+      text: original.text || "", kind: original.kind, fileUrl: original.fileUrl || null,
+      location: original.location || null, cipher: null, time: now, updatedAt: now,
+      status: otherOnline.length > 0 ? "delivered" : "sent", deliveredTo: otherOnline,
+      seenBy: [], reactions: {}, starredBy: [], mentions: [], forwardedFrom: original.from,
+      scheduledFor: null, expiresAt: computeExpiresAt(target),
+    };
+    db.data.messages.push(forwarded);
+    created.push(forwarded);
+    emitToChatMembers(target, "message:new", forwarded);
+  }
+  await db.write();
+  res.status(201).json({ forwarded: created.length, messages: created });
+});
+
+// GET /api/chats/meta/starred — all messages I've starred, across every chat I'm in
+router.get("/meta/starred", async (req, res) => {
+  await db.read();
+  const myChatIds = new Set(db.data.chats.filter((c) => c.members.includes(req.userId)).map((c) => c.id));
+  const starred = db.data.messages
+    .filter((m) => myChatIds.has(m.chatId) && m.starredBy?.includes(req.userId))
+    .sort((a, b) => b.time - a.time);
+  res.json(starred);
+});
+
+// POST /api/chats/:chatId/pin  { messageId }  |  DELETE to unpin
+router.post("/:chatId/pin", async (req, res) => {
+  await db.read();
+  const chat = db.data.chats.find((c) => c.id === req.params.chatId);
+  if (!chat || !chat.members.includes(req.userId)) return res.status(404).json({ error: "Chat not found" });
+  const msg = db.data.messages.find((m) => m.id === req.body.messageId && m.chatId === chat.id);
+  if (!msg) return res.status(404).json({ error: "Message not found" });
+  chat.pinnedMessageId = msg.id;
+  await db.write();
+  emitToChatMembers(chat, "chat:pin", { chatId: chat.id, pinnedMessageId: msg.id });
+  res.json({ pinnedMessageId: msg.id });
+});
+router.delete("/:chatId/pin", async (req, res) => {
+  await db.read();
+  const chat = db.data.chats.find((c) => c.id === req.params.chatId);
+  if (!chat || !chat.members.includes(req.userId)) return res.status(404).json({ error: "Chat not found" });
+  chat.pinnedMessageId = null;
+  await db.write();
+  emitToChatMembers(chat, "chat:pin", { chatId: chat.id, pinnedMessageId: null });
+  res.json({ pinnedMessageId: null });
+});
+
+// PATCH /api/chats/:chatId/wallpaper  { wallpaper: "#hexcolor" | null }
+// Simplification note: wallpaper is stored per-chat (shared), not per-viewer like WhatsApp's
+// "just for me" option — every member of the chat sees the same wallpaper.
+router.patch("/:chatId/wallpaper", async (req, res) => {
+  await db.read();
+  const chat = db.data.chats.find((c) => c.id === req.params.chatId);
+  if (!chat || !chat.members.includes(req.userId)) return res.status(404).json({ error: "Chat not found" });
+  chat.wallpaper = req.body.wallpaper || null;
+  await db.write();
+  emitToChatMembers(chat, "chat:updated", { chatId: chat.id, wallpaper: chat.wallpaper });
+  res.json({ wallpaper: chat.wallpaper });
+});
+
+// GET /api/chats/group/:inviteCode/preview — name + member count, before joining
+router.get("/group/:inviteCode/preview", async (req, res) => {
+  await db.read();
+  const chat = db.data.chats.find((c) => c.type === "group" && c.inviteCode === req.params.inviteCode);
+  if (!chat) return res.status(404).json({ error: "Invalid or expired invite link" });
+  res.json({ id: chat.id, name: chat.name, memberCount: chat.members.length, alreadyMember: chat.members.includes(req.userId) });
+});
+
+// POST /api/chats/group/:inviteCode/join
+router.post("/group/:inviteCode/join", async (req, res) => {
+  await db.read();
+  const chat = db.data.chats.find((c) => c.type === "group" && c.inviteCode === req.params.inviteCode);
+  if (!chat) return res.status(404).json({ error: "Invalid or expired invite link" });
+  if (!chat.members.includes(req.userId)) {
+    chat.members.push(req.userId);
+    await db.write();
+    emitToChatMembers(chat, "group:memberJoined", { chatId: chat.id, userId: req.userId });
+    emitToUser(req.userId, "chat:new", chatSummary(chat, req.userId));
+  }
+  res.json(chatSummary(chat, req.userId));
+});
+
+// POST /api/chats/:chatId/invite-code/regenerate — admins can invalidate the old link
+router.post("/:chatId/invite-code/regenerate", async (req, res) => {
+  await db.read();
+  const chat = db.data.chats.find((c) => c.id === req.params.chatId);
+  if (!chat || chat.type !== "group" || !chat.members.includes(req.userId)) return res.status(404).json({ error: "Group not found" });
+  chat.inviteCode = uuid().slice(0, 8);
+  await db.write();
+  res.json({ inviteCode: chat.inviteCode });
+});
+
+// POST /api/chats/:chatId/messages/:msgId/vote  { optionId }
+// Single-choice voting: picking a new option clears any previous vote by this user in the
+// same poll. Sending the same optionId again un-votes it (toggle).
+router.post("/:chatId/messages/:msgId/vote", async (req, res) => {
+  await db.read();
+  const chat = db.data.chats.find((c) => c.id === req.params.chatId);
+  if (!chat || !chat.members.includes(req.userId)) return res.status(404).json({ error: "Chat not found" });
+  const msg = db.data.messages.find((m) => m.id === req.params.msgId && m.chatId === chat.id && m.kind === "poll");
+  if (!msg?.poll) return res.status(404).json({ error: "Poll not found" });
+
+  const { optionId } = req.body;
+  const target = msg.poll.options.find((o) => o.id === optionId);
+  if (!target) return res.status(404).json({ error: "Option not found" });
+
+  const alreadyOnTarget = target.votes.includes(req.userId);
+  for (const opt of msg.poll.options) opt.votes = opt.votes.filter((id) => id !== req.userId);
+  if (!alreadyOnTarget) target.votes.push(req.userId);
+
+  msg.updatedAt = Date.now();
+  await db.write();
+  emitToChatMembers(chat, "message:update", msg);
+  res.json(msg);
+});
+
+// PATCH /api/chats/:chatId/messages/:msgId/live-location  { lat, lng }
+// Only the original sharer can push updates, and only while still within liveUntil.
+router.patch("/:chatId/messages/:msgId/live-location", async (req, res) => {
+  await db.read();
+  const chat = db.data.chats.find((c) => c.id === req.params.chatId);
+  if (!chat || !chat.members.includes(req.userId)) return res.status(404).json({ error: "Chat not found" });
+  const msg = db.data.messages.find((m) => m.id === req.params.msgId && m.chatId === chat.id && m.kind === "live_location");
+  if (!msg) return res.status(404).json({ error: "Live location message not found" });
+  if (msg.from !== req.userId) return res.status(403).json({ error: "Only the sharer can update this location" });
+  if (!msg.liveUntil || msg.liveUntil < Date.now()) return res.status(410).json({ error: "Live location sharing has ended" });
+
+  const { lat, lng } = req.body;
+  if (typeof lat !== "number" || typeof lng !== "number") return res.status(400).json({ error: "lat/lng required" });
+  msg.location = { lat, lng };
+  msg.updatedAt = Date.now();
+  await db.write();
+  emitToChatMembers(chat, "message:update", msg);
+  res.json(msg);
+});
+
+// POST /api/chats/:chatId/messages/:msgId/live-location/stop
+router.post("/:chatId/messages/:msgId/live-location/stop", async (req, res) => {
+  await db.read();
+  const chat = db.data.chats.find((c) => c.id === req.params.chatId);
+  if (!chat || !chat.members.includes(req.userId)) return res.status(404).json({ error: "Chat not found" });
+  const msg = db.data.messages.find((m) => m.id === req.params.msgId && m.chatId === chat.id && m.kind === "live_location");
+  if (!msg) return res.status(404).json({ error: "Live location message not found" });
+  if (msg.from !== req.userId) return res.status(403).json({ error: "Only the sharer can stop this" });
+  msg.liveUntil = Date.now();
+  msg.updatedAt = Date.now();
+  await db.write();
+  emitToChatMembers(chat, "message:update", msg);
+  res.json(msg);
+});
+
+export default router;
