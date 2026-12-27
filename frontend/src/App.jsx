@@ -2153,6 +2153,7 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
   const [uploadingFile, setUploadingFile] = useState(false);
   const [lightboxImage, setLightboxImage] = useState(null);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const scrollRef = useRef(null);
   const fileInputRef = useRef(null);
   const typingTimeout = useRef(null);
@@ -2430,6 +2431,7 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
         setLocationPickerOpen(false);
         setLightboxImage(null);
         setMoreMenuOpen(false);
+        setAttachMenuOpen(false);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -2821,19 +2823,42 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
         </div>
       )}
 
-      <div className="cn-composer" style={{ display: "flex", alignItems: "center", gap: 6, padding: "10px 14px", borderTop: `1px solid ${T.border}`, background: T.card }}>
-        <button className="cn-icon-btn" title="Emoji" onClick={() => setEmojiOpen((v) => !v)}><Smile size={19} color={emojiOpen ? green : T.textMuted} /></button>
-        <button className="cn-icon-btn" title="Stickers" onClick={() => setStickerOpen((v) => !v)}><Sticker size={19} color={stickerOpen ? green : T.textMuted} /></button>
-        <button className="cn-icon-btn" title="Create poll" onClick={() => setPollOpen((v) => !v)}><BarChart3 size={18} color={pollOpen ? green : T.textMuted} /></button>
-        <button className="cn-icon-btn" title={uploadingFile ? "Uploading…" : "Attach file"} disabled={uploadingFile} onClick={() => fileInputRef.current?.click()}>
-          {uploadingFile ? <Loader2 size={18} color={green} className="cn-live-dot" /> : <Paperclip size={18} color={T.textMuted} />}
+      {attachMenuOpen && (
+        <>
+          <div onClick={() => setAttachMenuOpen(false)} style={{ position: "fixed", inset: 0, zIndex: 28 }} />
+          <div className="cn-popover-menu" style={{ top: "auto", bottom: 68, left: 12, right: "auto", background: T.card, border: `1px solid ${T.border}`, color: T.text }}>
+            <button className="cn-popover-item" disabled={uploadingFile} onClick={() => { setAttachMenuOpen(false); fileInputRef.current?.click(); }}>
+              <Paperclip size={16} color={green} /> {uploadingFile ? "Uploading…" : "Attach File / Photo"}
+            </button>
+            <button className="cn-popover-item" onClick={() => { setAttachMenuOpen(false); setEmojiOpen(false); setStickerOpen((v) => !v); }}>
+              <Sticker size={16} color="#D97706" /> Stickers
+            </button>
+            <button className="cn-popover-item" onClick={() => { setAttachMenuOpen(false); setPollOpen((v) => !v); }}>
+              <BarChart3 size={16} color={violet} /> Create Poll
+            </button>
+            <button className="cn-popover-item" onClick={() => { setAttachMenuOpen(false); setLocationPickerOpen((v) => !v); }}>
+              <MapPin size={16} color="#EF4444" /> Share Location
+            </button>
+            <button className="cn-popover-item" onClick={() => { setAttachMenuOpen(false); setScheduleOpen((v) => !v); }}>
+              <Clock size={16} color="#0284C7" /> Schedule Message
+            </button>
+          </div>
+        </>
+      )}
+
+      <div className="cn-composer" style={{ display: "flex", alignItems: "center", gap: 6, padding: "10px 12px", borderTop: `1px solid ${T.border}`, background: T.card, position: "relative" }}>
+        <button className="cn-icon-btn" title="Emoji" onClick={() => { setAttachMenuOpen(false); setStickerOpen(false); setEmojiOpen((v) => !v); }}>
+          <Smile size={20} color={emojiOpen ? green : T.textMuted} />
         </button>
-        <button className="cn-icon-btn" title="Location" onClick={() => setLocationPickerOpen((v) => !v)}><MapPin size={18} color={locationPickerOpen ? green : T.textMuted} /></button>
-        <button className="cn-icon-btn" title="Schedule message" onClick={() => setScheduleOpen((v) => !v)}><Clock size={18} color={scheduleOpen ? green : T.textMuted} /></button>
+        <button className="cn-icon-btn" title="Attach or more" onClick={() => { setEmojiOpen(false); setAttachMenuOpen((v) => !v); }}>
+          {uploadingFile
+            ? <Loader2 size={19} color={green} className="cn-live-dot" />
+            : <Plus size={21} color={attachMenuOpen ? green : T.textMuted} style={{ transform: attachMenuOpen ? "rotate(45deg)" : "none", transition: "transform .15s" }} />}
+        </button>
         <input ref={fileInputRef} type="file" hidden onChange={handleFile} />
-        <div className="cn-input-focus" style={{ flex: 1, display: "flex", alignItems: "center", background: T.bg, border: `1px solid transparent`, borderRadius: 22, padding: "10px 16px" }}>
+        <div className="cn-input-focus" style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", background: T.bg, border: `1px solid transparent`, borderRadius: 22, padding: "10px 16px" }}>
           <input value={text} onChange={(e) => handleTyping(e.target.value)} onKeyDown={(e) => e.key === "Enter" && sendText()}
-            placeholder="Type a message…" style={{ border: "none", outline: "none", background: "transparent", flex: 1, fontSize: 14, color: T.text }} />
+            placeholder="Type a message…" style={{ border: "none", outline: "none", background: "transparent", flex: 1, minWidth: 0, fontSize: 14.5, color: T.text }} />
         </div>
         {text ? (
           <button title="Send message" onClick={sendText} style={{ width: 42, height: 42, borderRadius: "50%", background: brandGradient, display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 4px 12px rgba(0,168,132,0.28)", flexShrink: 0 }}>
