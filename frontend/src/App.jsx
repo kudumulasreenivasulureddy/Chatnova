@@ -1009,6 +1009,13 @@ function HomeScreen({ T, dark, setDark, unreadAlerts = 0, presence, connState, m
   const [loading, setLoading] = useState(true);
   const [menuFor, setMenuFor] = useState(null);
   const [chatFilter, setChatFilter] = useState("all");
+  const [draftTick, setDraftTick] = useState(0);
+  useEffect(() => {
+    const onDraft = () => setDraftTick((v) => v + 1);
+    window.addEventListener("pc-drafts-changed", onDraft);
+    return () => window.removeEventListener("pc-drafts-changed", onDraft);
+  }, []);
+
   const [typingByChat, setTypingByChat] = useState({}); // chatId -> Set<userId>
   const activeChatIdRef = useRef(activeChatId);
   useEffect(() => { activeChatIdRef.current = activeChatId; }, [activeChatId]);
@@ -1216,11 +1223,14 @@ function HomeScreen({ T, dark, setDark, unreadAlerts = 0, presence, connState, m
             const isActive = activeChatId === c.id;
             const isMineLast = c.lastMessage?.from === me?.id;
             const isTyping = typingByChat[c.id]?.size > 0;
+            const draft = !isActive ? (localStorage.getItem(`pc_draft_${c.id}`) || "").trim() : "";
             const previewText = isTyping
               ? "typing…"
-              : c.lastMessage?.kind && c.lastMessage.kind !== "text"
-                ? `📎 ${c.lastMessage.kind}`
-                : (c.lastMessage?.text || "No messages yet");
+              : draft
+                ? draft
+                : c.lastMessage?.kind && c.lastMessage.kind !== "text"
+                  ? `📎 ${c.lastMessage.kind}`
+                  : (c.lastMessage?.text || "No messages yet");
             return (
               <div key={c.id} style={{ position: "relative" }}>
                 <button className={`cn-chat-row${isActive ? " active" : ""}`} onClick={() => onOpenChat(c)}>
@@ -1241,14 +1251,15 @@ function HomeScreen({ T, dark, setDark, unreadAlerts = 0, presence, connState, m
                       </span>
                     </div>
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginTop: 3 }}>
-                      <p style={{ margin: 0, fontSize: 12.8, color: isTyping ? green : T.textMuted, fontWeight: isTyping ? 600 : 400, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", display: "flex", alignItems: "center", gap: 4, minWidth: 0 }}>
-                        {!isTyping && isMineLast && (
+                      <p style={{ margin: 0, fontSize: 12.8, color: isTyping ? green : draft ? "#EF4444" : T.textMuted, fontWeight: isTyping ? 600 : 400, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", display: "flex", alignItems: "center", gap: 4, minWidth: 0 }}>
+                        {!isTyping && !draft && isMineLast && (
                           c.lastMessage.status === "seen" ? <CheckCheck size={13} color="#53BDEB" style={{ flexShrink: 0 }} />
                           : c.lastMessage.status === "delivered" ? <CheckCheck size={13} color={T.textFaint} style={{ flexShrink: 0 }} />
                           : <Check size={13} color={T.textFaint} style={{ flexShrink: 0 }} />
                         )}
                         <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
-                          {!isTyping && c.type === "group" && c.lastMessageSenderName ? `${c.lastMessageSenderName}: ` : ""}
+                          {!isTyping && draft && <strong style={{ color: "#EF4444" }}>Draft: </strong>}
+                          {!isTyping && !draft && c.type === "group" && c.lastMessageSenderName ? `${c.lastMessageSenderName}: ` : ""}
                           {previewText}
                         </span>
                       </p>
@@ -1989,22 +2000,41 @@ function MessageBubble({ T, m, mine, meId, senderName, onOpenImage, onReply, onC
                 : <Check size={12} color={T.textFaint} />
             )}
           </div>
-          {reactionList.length > 0 && (
-            <span style={{ position: "absolute", bottom: -10, right: 8, background: T.card, border: `1px solid ${T.border}`, borderRadius: 999, fontSize: 11, padding: "0 4px" }}>
-              {reactionList[0]}{reactionList.length > 1 ? ` ${reactionList.length}` : ""}
-            </span>
-          )}
+          {reactionList.length > 0 && (() => {
+            const counts = {};
+            reactionList.forEach((em) => { counts[em] = (counts[em] || 0) + 1; });
+            return (
+              <span style={{ position: "absolute", bottom: -11, right: 8, background: T.card, border: `1px solid ${T.border}`, borderRadius: 999, fontSize: 11, padding: "1px 6px", display: "inline-flex", gap: 4, alignItems: "center", boxShadow: "0 2px 6px rgba(0,0,0,0.08)" }}>
+                {Object.entries(counts).map(([em, n]) => (
+                  <span key={em}>{em}{n > 1 ? ` ${n}` : ""}</span>
+                ))}
+              </span>
+            );
+          })()}
         </div>
         {menuOpen && (
-          <div style={{ display: "flex", justifyContent: mine ? "flex-end" : "flex-start", gap: 6, marginTop: 6, flexWrap: "wrap" }}>
+          <div style={{ display: "flex", flexDirection: "column", alignItems: mine ? "flex-end" : "flex-start", gap: 5, marginTop: 6 }}>
+            <div style={{ display: "inline-flex", gap: 2, background: T.card, border: `1px solid ${T.border}`, borderRadius: 999, padding: "3px 6px", boxShadow: "0 4px 12px rgba(0,0,0,0.1)" }}>
+              {["👍", "❤️", "😂", "😮", "😢", "🙏"].map((em) => (
+                <button
+                  key={em}
+                  title={`React ${em}`}
+                  onClick={() => { onReact(m.id, em); setMenuOpen(false); }}
+                  style={{ fontSize: 14, padding: "2px 4px", borderRadius: "50%", background: myReaction === em ? "rgba(0,168,132,0.16)" : "transparent" }}
+                >
+                  {em}
+                </button>
+              ))}
+            </div>
+            <div style={{ display: "flex", justifyContent: mine ? "flex-end" : "flex-start", gap: 6, flexWrap: "wrap" }}>
             {onReply && <button title="Reply" onClick={() => { onReply(m); setMenuOpen(false); }} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 999, padding: 6 }}><CornerUpLeft size={12} color={green} /></button>}
             {onCopy && m.kind === "text" && m.text && <button title="Copy text" onClick={() => { onCopy(m.text); setMenuOpen(false); }} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 999, padding: 6 }}><Copy size={12} color={T.textMuted} /></button>}
-            <button onClick={() => onReact(m.id, "❤️")} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 999, padding: 6 }}><Heart size={12} color="#E0708A" /></button>
             <button onClick={() => onStar(m.id, !isStarred)} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 999, padding: 6 }}><Star size={12} color={isStarred ? "#F5C518" : T.textMuted} fill={isStarred ? "#F5C518" : "none"} /></button>
             <button onClick={() => onForward(m.id)} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 999, padding: 6 }}><Forward size={12} color={T.textMuted} /></button>
             <button onClick={() => onPin(m.id)} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 999, padding: 6 }}><Pin size={12} color={T.textMuted} /></button>
             {mine && m.kind === "text" && <button onClick={() => { setEditing(true); setMenuOpen(false); }} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 999, padding: 6 }}><Edit2 size={12} color={T.textMuted} /></button>}
             {mine && <button onClick={() => onDelete(m.id)} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 999, padding: 6 }}><Trash2 size={12} color="#E0708A" /></button>}
+            </div>
           </div>
         )}
       </div>
@@ -2089,7 +2119,7 @@ function SecurityMenu({ T, chat, onClose, isBlocked, setIsBlocked }) {
 /* ---------------- Chat ---------------- */
 function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModal, onBack, onStartCall, onNotify }) {
   const [messages, setMessages] = useState([]);
-  const [text, setText] = useState("");
+  const [text, setText] = useState(() => localStorage.getItem(`pc_draft_${chat.id}`) || "");
   const [detail, setDetail] = useState(null);
   const [typingUsers, setTypingUsers] = useState(new Set());
   const [emojiOpen, setEmojiOpen] = useState(false);
@@ -2249,6 +2279,20 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
   }, [chat.id]);
 
   useEffect(() => { scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" }); }, [messages.length]);
+
+  useEffect(() => {
+    setText(localStorage.getItem(`pc_draft_${chat.id}`) || "");
+    setReplyTo(null);
+    setChatSearchOpen(false);
+    setChatSearchQuery("");
+  }, [chat.id]);
+
+  useEffect(() => {
+    const key = `pc_draft_${chat.id}`;
+    if (text) localStorage.setItem(key, text);
+    else localStorage.removeItem(key);
+    window.dispatchEvent(new Event("pc-drafts-changed"));
+  }, [chat.id, text]);
 
   const handleTyping = (val) => {
     setText(val);
