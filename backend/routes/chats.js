@@ -55,6 +55,97 @@ router.get("/", async (req, res) => {
   res.json(summaries);
 });
 
+function normalizePhoneDigits(raw) {
+  return String(raw || "").replace(/\D/g, "").slice(-10);
+}
+
+// POST /api/chats/connect-by-phone  { phone, name? }
+// WhatsApp-style flow:
+//  - If the friend already has a Chatnova account -> immediately get/create the 1:1 chat.
+//  - If not -> save them to the caller's contacts and return invite metadata so the UI can
+//    send a deep-link (?connect=<myPhone>&from=<myName>) via SMS/WhatsApp/Instagram/Share.
+router.post("/connect-by-phone", async (req, res) => {
+  await db.read();
+  const cleanPhone = normalizePhoneDigits(req.body?.phone);
+  const cleanName = String(req.body?.name || "").trim();
+  if (cleanPhone.length !== 10) {
+    return res.status(400).json({ error: "Enter a valid 10-digit phone number" });
+  }
+
+  const me = db.data.users.find((u) => u.id === req.userId);
+  if (me && me.phone === cleanPhone) {
+    return res.status(400).json({ error: "That's your own phone number" });
+  }
+
+  // Save/update in caller's contacts automatically
+  db.data.contacts ||= [];
+  let contact = db.data.contacts.find((c) => c.ownerId === req.userId && c.phone === cleanPhone);
+  if (!contact) {
+    contact = {
+      id: uuid(),
+      ownerId: req.userId,
+      name: cleanName || `Friend ${cleanPhone.slice(-4)}`,
+      phone: cleanPhone,
+      createdAt: Date.now(),
+    };
+    db.data.contacts.push(contact);
+  } else if (cleanName) {
+    contact.name = cleanName;
+  }
+
+  const friend = db.data.users.find((u) => u.phone === cleanPhone && u.id !== req.userId);
+  if (!friend) {
+    await db.write();
+    return res.json({
+      status: "invite_required",
+      phone: cleanPhone,
+      savedName: contact.name,
+      contactId: contact.id,
+      inviterPhone: me?.phone || "",
+      inviterName: me?.name || "A friend",
+    });
+  }
+
+  if (await isBlockedEitherWay(req.userId, friend.id)) {
+    return res.status(403).json({ error: "You can't message this user" });
+  }
+  if (!canSee(req.userId, friend.id, "whoCanMessage")) {
+    return res.status(403).json({ error: "This user isn't accepting messages from you" });
+  }
+
+  let chat = db.data.chats.find(
+    (c) => c.type === "personal" && c.members.includes(req.userId) && c.members.includes(friend.id)
+  );
+  let created = false;
+  if (chat) {
+    if (Array.isArray(chat.hiddenBy) && chat.hiddenBy.includes(req.userId)) {
+      chat.hiddenBy = chat.hiddenBy.filter((id) => id !== req.userId);
+    }
+  } else {
+    chat = {
+      id: uuid(),
+      type: "personal",
+      members: [req.userId, friend.id],
+      createdAt: Date.now(),
+      hiddenBy: [],
+      isSecret: false,
+      disappearing: { enabled: false, durationMs: null },
+      pinnedMessageId: null,
+      wallpaper: null,
+    };
+    db.data.chats.push(chat);
+    created = true;
+  }
+  await db.write();
+
+  const summaryMe = chatSummary(chat, req.userId);
+  if (created) {
+    emitToUser(req.userId, "chat:new", summaryMe);
+    emitToUser(friend.id, "chat:new", chatSummary(chat, friend.id));
+  }
+  res.json({ status: "connected", created, chat: summaryMe, user: { id: friend.id, name: friend.name, phone: friend.phone } });
+});
+
 // POST /api/chats/personal  { otherUserId } — get-or-create a 1:1 chat with any registered user
 router.post("/personal", async (req, res) => {
   await db.read();

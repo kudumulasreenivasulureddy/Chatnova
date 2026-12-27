@@ -130,21 +130,163 @@ function formatDateDivider(ts) {
   if (d.toDateString() === y.toDateString()) return "Yesterday";
   return d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric", year: d.getFullYear() !== now.getFullYear() ? "numeric" : undefined });
 }
+const PENDING_CONNECT_KEY = "pc_pending_connect";
+
+function readPendingConnect() {
+  try {
+    const raw = localStorage.getItem(PENDING_CONNECT_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function captureInviteParam() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const connect = (params.get("connect") || "").replace(/\D/g, "").slice(-10);
+    if (connect.length === 10) {
+      const from = (params.get("from") || "A friend").slice(0, 60);
+      localStorage.setItem(PENDING_CONNECT_KEY, JSON.stringify({ phone: connect, from }));
+      // Keep URL clean after saving
+      params.delete("connect");
+      params.delete("from");
+      const nextQs = params.toString();
+      const nextUrl = `${window.location.pathname}${nextQs ? `?${nextQs}` : ""}${window.location.hash}`;
+      window.history.replaceState({}, "", nextUrl);
+    }
+  } catch {}
+}
+
+function buildInviteLink(inviterPhone, inviterName) {
+  const origin = window.location.origin;
+  const basePath = window.location.pathname.endsWith("/") ? window.location.pathname : "/";
+  const qs = new URLSearchParams({ connect: inviterPhone || "", from: inviterName || "Friend" }).toString();
+  return `${origin}${basePath}?${qs}`;
+}
+
+function buildInviteMessage(inviterName, link) {
+  return `Hey! Let's chat on Chatnova. Tap this link to install or connect directly with ${inviterName || "me"}: ${link}`;
+}
+
+function InviteOptionsCard({ T, invite, onNotify, onDone }) {
+  const link = buildInviteLink(invite.inviterPhone, invite.inviterName);
+  const message = buildInviteMessage(invite.inviterName, link);
+  const encodedMsg = encodeURIComponent(message);
+  const smsHref = `sms:+91${invite.phone}?body=${encodedMsg}`;
+  const waHref = `https://wa.me/91${invite.phone}?text=${encodedMsg}`;
+
+  const copyText = async (txt, label = "Invite copied") => {
+    try {
+      await navigator.clipboard.writeText(txt);
+      onNotify?.({ title: label, body: "Ready to paste and send!", tone: "success" });
+    } catch {
+      onNotify?.({ title: "Copy failed", body: "Please copy the link manually.", tone: "error" });
+    }
+  };
+
+  const openInstagram = async () => {
+    await copyText(message, "Invite copied for Instagram");
+    window.open("https://www.instagram.com/direct/inbox/", "_blank", "noopener,noreferrer");
+  };
+
+  const nativeShare = async () => {
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: "Join me on Chatnova", text: message, url: link });
+      } catch {}
+    } else {
+      await copyText(message);
+    }
+  };
+
+  return (
+    <div style={{ background: T.bg, border: `1px solid ${T.border}`, borderRadius: 14, padding: 12, marginBottom: 10 }}>
+      <p style={{ margin: "0 0 3px", fontSize: 12.5, fontWeight: 700, color: T.text }}>
+        {invite.savedName} (+91 {invite.phone}) isn't on Chatnova yet
+      </p>
+      <p style={{ margin: "0 0 10px", fontSize: 11.5, color: T.textMuted, lineHeight: 1.45 }}>
+        Saved to your Contacts! Send them this invite link — when they open it and sign in, you'll connect automatically in chat:
+      </p>
+
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginBottom: 8 }}>
+        <a href={smsHref} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, background: "#0284C7", color: "#fff", borderRadius: 10, padding: "9px 8px", fontSize: 12, fontWeight: 700, textDecoration: "none" }}>
+          <MessageSquare size={14} /> SMS / Messages
+        </a>
+        <a href={waHref} target="_blank" rel="noopener noreferrer" style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, background: "#16A34A", color: "#fff", borderRadius: 10, padding: "9px 8px", fontSize: 12, fontWeight: 700, textDecoration: "none" }}>
+          <Send size={14} /> WhatsApp
+        </a>
+        <button onClick={openInstagram} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, background: "linear-gradient(135deg,#F58529,#DD2A7B,#8134AF)", color: "#fff", borderRadius: 10, padding: "9px 8px", fontSize: 12, fontWeight: 700 }}>
+          <Copy size={14} /> Instagram DM
+        </button>
+        <button onClick={nativeShare} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, background: T.card, border: `1px solid ${T.border}`, color: T.text, borderRadius: 10, padding: "9px 8px", fontSize: 12, fontWeight: 700 }}>
+          <Forward size={14} /> Share
+        </button>
+      </div>
+
+      <div style={{ display: "flex", gap: 6 }}>
+        <input readOnly value={link} style={{ flex: 1, minWidth: 0, fontSize: 11, background: T.card, border: `1px solid ${T.border}`, borderRadius: 8, padding: "6px 8px", color: T.textMuted }} />
+        <button onClick={() => copyText(link, "Link copied")} style={{ background: brandGradient, color: "#fff", borderRadius: 8, padding: "6px 10px", fontSize: 11.5, fontWeight: 700 }}>
+          Copy
+        </button>
+      </div>
+      {onDone && (
+        <button onClick={onDone} style={{ marginTop: 8, fontSize: 11.5, fontWeight: 600, color: T.textMuted }}>
+          ← Invite another number
+        </button>
+      )}
+    </div>
+  );
+}
+
 function NewChatModal({ T, open, onClose, presence, onSelectChat, onCreateGroup, onNotify }) {
   const [users, setUsers] = useState([]);
   const [q, setQ] = useState("");
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState(null);
+  const [friendPhone, setFriendPhone] = useState("");
+  const [friendName, setFriendName] = useState("");
+  const [connectBusy, setConnectBusy] = useState(false);
+  const [connectErr, setConnectErr] = useState("");
+  const [inviteData, setInviteData] = useState(null);
 
   useEffect(() => {
     if (!open) return;
     setLoading(true);
     setQ("");
+    setFriendPhone("");
+    setFriendName("");
+    setConnectErr("");
+    setInviteData(null);
     api.listUsers()
       .then((list) => setUsers(Array.isArray(list) ? list : []))
       .catch((e) => onNotify?.({ title: "Could not load users", body: e.message, tone: "error" }))
       .finally(() => setLoading(false));
   }, [open, onNotify]);
+
+  const handleConnectByPhone = async () => {
+    setConnectErr("");
+    const clean = friendPhone.replace(/\D/g, "").slice(-10);
+    if (clean.length !== 10) {
+      setConnectErr("Enter a valid 10-digit phone number");
+      return;
+    }
+    setConnectBusy(true);
+    try {
+      const res = await api.connectByPhone(clean, friendName.trim());
+      if (res.status === "connected" && res.chat) {
+        onNotify?.({ title: "Connected!", body: `Opened chat with ${res.user?.name || "your friend"}.`, tone: "success" });
+        onClose();
+        onSelectChat(res.chat);
+      } else if (res.status === "invite_required") {
+        setInviteData(res);
+      }
+    } catch (e) {
+      setConnectErr(e.message || "Could not connect to that number");
+    } finally {
+      setConnectBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -177,9 +319,43 @@ function NewChatModal({ T, open, onClose, presence, onSelectChat, onCreateGroup,
     <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.48)", zIndex: 95, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
       <div onClick={(e) => e.stopPropagation()} style={{ width: "100%", maxWidth: 400, maxHeight: "82vh", display: "flex", flexDirection: "column", background: T.card, borderRadius: 20, border: `1px solid ${T.border}`, padding: 16, boxShadow: "0 20px 50px rgba(0,0,0,.3)" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
-          <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: T.text }}>New Chat</h3>
+          <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: T.text }}>New Chat / Invite Friend</h3>
           <button className="cn-icon-btn" onClick={onClose}><X size={18} color={T.textMuted} /></button>
         </div>
+
+        {inviteData ? (
+          <InviteOptionsCard T={T} invite={inviteData} onNotify={onNotify} onDone={() => { setInviteData(null); setFriendPhone(""); setFriendName(""); }} />
+        ) : (
+          <div style={{ background: T.bg, borderRadius: 14, padding: 11, marginBottom: 10, border: `1px solid ${T.border}` }}>
+            <p style={{ margin: "0 0 7px", fontSize: 11.5, fontWeight: 700, color: T.text }}>Add or invite friend by phone number</p>
+            <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 5, flex: 1, background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, padding: "7px 9px" }}>
+                <span style={{ fontSize: 12, fontWeight: 700, color: T.textMuted }}>+91</span>
+                <input
+                  value={friendPhone}
+                  onChange={(e) => setFriendPhone(e.target.value.replace(/\D/g, "").slice(0, 10))}
+                  onKeyDown={(e) => e.key === "Enter" && handleConnectByPhone()}
+                  placeholder="Friend's number"
+                  style={{ border: "none", outline: "none", background: "transparent", flex: 1, minWidth: 0, fontSize: 13, color: T.text }}
+                />
+              </div>
+              <button
+                onClick={handleConnectByPhone}
+                disabled={connectBusy || friendPhone.length < 10}
+                style={{ background: friendPhone.length === 10 ? brandGradient : T.border, color: "#fff", borderRadius: 10, padding: "0 13px", fontSize: 12, fontWeight: 700, flexShrink: 0 }}
+              >
+                {connectBusy ? "…" : "Connect"}
+              </button>
+            </div>
+            <input
+              value={friendName}
+              onChange={(e) => setFriendName(e.target.value)}
+              placeholder="Friend's name (optional)"
+              style={{ width: "100%", border: `1px solid ${T.border}`, borderRadius: 10, padding: "7px 10px", fontSize: 12.5, background: T.card, color: T.text }}
+            />
+            {connectErr && <p style={{ margin: "6px 0 0", fontSize: 11.5, color: "#EF4444" }}>{connectErr}</p>}
+          </div>
+        )}
 
         <button onClick={() => { onClose(); onCreateGroup(); }} style={{ display: "flex", alignItems: "center", gap: 12, width: "100%", padding: "10px 12px", borderRadius: 12, background: "rgba(0,168,132,0.1)", color: T.text, marginBottom: 10, textAlign: "left" }}>
           <div style={{ width: 38, height: 38, borderRadius: "50%", background: brandGradient, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
@@ -662,6 +838,14 @@ function LoginScreen({ T, onLoggedIn }) {
         <h1 style={{ fontSize: 22, fontWeight: 800, margin: "0 0 6px", color: T.text, letterSpacing: -0.4 }}>
           {step === "phone" ? "Sign in with your phone" : "Enter verification code"}
         </h1>
+        {(() => {
+          const inv = readPendingConnect();
+          return inv ? (
+            <div style={{ margin: "8px 0 10px", padding: "9px 12px", borderRadius: 12, background: "rgba(0,168,132,0.12)", border: "1px solid rgba(0,168,132,0.3)", fontSize: 12, color: T.text, lineHeight: 1.45 }}>
+              <strong>{inv.from}</strong> (+91 {inv.phone}) invited you to chat on Chatnova! Sign in with your number below to connect directly.
+            </div>
+          ) : null;
+        })()}
         <p style={{ fontSize: 13.5, color: T.textMuted, marginTop: 0, lineHeight: 1.55 }}>
           {step === "phone"
             ? "Connect instantly across phones and laptops. Demo OTP is always 1234."
@@ -5725,7 +5909,7 @@ function AIPlannerScreen({ T, onBack }) {
 
 /* ---------------- Root ---------------- */
 export default function App() {
-  const [me, setMe] = useState(null);
+  const [me, setMe] = useState(() => { captureInviteParam(); return null; });
   const [dark, setDark] = useState(() => localStorage.getItem("pc_dark") === "1");
   const [screen, setScreen] = useState("home");
   const [activeChat, setActiveChat] = useState(null);
@@ -5784,6 +5968,26 @@ export default function App() {
     const token = localStorage.getItem("pc_access_token");
     if (token) api.getMe().then(setMe).catch(() => api.logoutLocal());
   }, []);
+
+  // Auto-connect if the user arrived via a friend's ?connect=<phone>&from=<name> invite link!
+  useEffect(() => {
+    if (!me) return;
+    const pending = readPendingConnect();
+    if (!pending?.phone) return;
+    localStorage.removeItem(PENDING_CONNECT_KEY);
+    if (pending.phone === me.phone) return;
+    api.connectByPhone(pending.phone, pending.from)
+      .then((res) => {
+        if (res.status === "connected" && res.chat) {
+          setActiveChat(res.chat);
+          setScreen("chat");
+          pushToast({ title: "Connected!", body: `Now chatting with ${res.user?.name || pending.from}.`, tone: "success" });
+        } else if (res.status === "invite_required") {
+          pushToast({ title: "Saved contact", body: `${pending.from} (+91 ${pending.phone}) isn't registered yet.`, tone: "info" });
+        }
+      })
+      .catch(() => {});
+  }, [me, pushToast]);
 
   useEffect(() => {
     if (!me) return;

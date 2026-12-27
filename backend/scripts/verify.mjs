@@ -71,6 +71,20 @@ try {
   })).json();
   assert(direct.type === "personal" && direct.otherUser?.id === "u_meera", "POST /api/chats/personal started 1:1 chat");
 
+  const inviteNeeded = await (await fetch(`${BASE}/api/chats/connect-by-phone`, {
+    method: "POST",
+    headers: h,
+    body: JSON.stringify({ phone: "9123456789", name: "Ravi" }),
+  })).json();
+  assert(inviteNeeded.status === "invite_required" && inviteNeeded.phone === "9123456789", "connect-by-phone returns invite_required for unregistered friend");
+
+  const connected = await (await fetch(`${BASE}/api/chats/connect-by-phone`, {
+    method: "POST",
+    headers: h,
+    body: JSON.stringify({ phone: "+91 90000 00001", name: "Ananya" }),
+  })).json();
+  assert(connected.status === "connected" && Boolean(connected.chat?.id), "connect-by-phone directly connects registered friend");
+
   const cid = chats[0].id;
   const orig = await (await fetch(`${BASE}/api/chats/${cid}/messages`, {
     method: "POST",
