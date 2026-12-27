@@ -1,6 +1,6 @@
-const CACHE = 'chatnova-shell-v2'; // bumped so any already-installed v1 cache is discarded
+const CACHE = 'chatnova-shell-v3'; // bumped for icon, manifest, and split-pane redesign
 
-const ASSETS = ['/', '/index.html'];
+const ASSETS = ['./', './index.html', './icon.svg'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
@@ -24,6 +24,6 @@ self.addEventListener('fetch', (e) => {
   e.respondWith(
     fetch(e.request)
       .then((r) => { const copy = r.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); return r; })
-      .catch(() => caches.match(e.request).then((c) => c || caches.match('/index.html')))
+      .catch(() => caches.match(e.request).then((c) => c || caches.match('./index.html')))
   );
 });

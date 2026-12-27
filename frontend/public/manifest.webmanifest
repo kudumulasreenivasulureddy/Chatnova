@@ -1,9 +1,18 @@
 {
-  "name":"Chatnova",
-  "short_name":"Chatnova",
-  "start_url":"/",
-  "display":"standalone",
-  "background_color":"#ffffff",
-  "theme_color":"#25D366",
-  "icons":[]
+  "name": "Chatnova — Real-Time Messaging",
+  "short_name": "Chatnova",
+  "description": "Real-time messaging, HD WebRTC calls, AI assistant, and end-to-end encrypted secret chats.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0B141A",
+  "theme_color": "#00A884",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
 }
