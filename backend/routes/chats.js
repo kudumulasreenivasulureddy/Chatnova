@@ -7,6 +7,7 @@ import { isBlockedEitherWay } from "../services/security/blockService.js";
 import { canSee } from "../services/security/privacyService.js";
 import { computeExpiresAt } from "../services/security/disappearingService.js";
 import { emitToChatMembers, emitToUser, isUserOnline } from "../realtime/realtimeServer.js";
+import { getSmsConfig, getAppPublicUrl, sendInviteSms } from "../services/smsService.js";
 
 const router = Router();
 router.use(requireAuth);
@@ -96,13 +97,37 @@ router.post("/connect-by-phone", async (req, res) => {
   const friend = db.data.users.find((u) => u.phone === cleanPhone && u.id !== req.userId);
   if (!friend) {
     await db.write();
+    const smsCfg = getSmsConfig();
+    const publicBase = getAppPublicUrl();
+    const inviterPhone = me?.phone || "";
+    const inviterName = me?.name || "A friend";
+    const inviteOrigin = req.body?.inviteOrigin || publicBase || "";
+    const inviteUrl = inviteOrigin
+      ? `${String(inviteOrigin).replace(/\/+$/, "")}/?${new URLSearchParams({ connect: inviterPhone, from: inviterName }).toString()}`
+      : "";
+
+    let smsResult = { sent: false, mode: "manual", provider: smsCfg.provider };
+    if (req.body?.sendSms && smsCfg.configured && inviteUrl) {
+      try {
+        smsResult = await sendInviteSms(cleanPhone, { inviterName, inviteUrl });
+      } catch (e) {
+        smsResult = { sent: false, mode: "error", provider: smsCfg.provider, error: e.message };
+      }
+    }
+
     return res.json({
       status: "invite_required",
       phone: cleanPhone,
       savedName: contact.name,
       contactId: contact.id,
-      inviterPhone: me?.phone || "",
-      inviterName: me?.name || "A friend",
+      inviterPhone,
+      inviterName,
+      inviteUrl,
+      smsConfigured: smsCfg.configured,
+      smsProvider: smsCfg.provider,
+      smsSent: smsResult.sent,
+      smsError: smsResult.error || null,
+      appPublicUrl: publicBase,
     });
   }
 

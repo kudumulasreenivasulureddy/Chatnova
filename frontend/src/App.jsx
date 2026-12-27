@@ -158,9 +158,9 @@ function captureInviteParam() {
   } catch {}
 }
 
-function buildInviteLink(inviterPhone, inviterName) {
-  const origin = window.location.origin;
-  const basePath = window.location.pathname.endsWith("/") ? window.location.pathname : "/";
+function buildInviteLink(inviterPhone, inviterName, customOrigin = null) {
+  const origin = customOrigin ? String(customOrigin).replace(/\/+$/, "") : window.location.origin;
+  const basePath = customOrigin ? "/" : (window.location.pathname.endsWith("/") ? window.location.pathname : "/");
   const qs = new URLSearchParams({ connect: inviterPhone || "", from: inviterName || "Friend" }).toString();
   return `${origin}${basePath}?${qs}`;
 }
@@ -170,11 +170,33 @@ function buildInviteMessage(inviterName, link) {
 }
 
 function InviteOptionsCard({ T, invite, onNotify, onDone }) {
-  const link = buildInviteLink(invite.inviterPhone, invite.inviterName);
+  const [sendingSms, setSendingSms] = useState(false);
+  const [smsSent, setSmsSent] = useState(Boolean(invite.smsSent));
+  const [smsError, setSmsError] = useState(invite.smsError || "");
+
+  const link = invite.inviteUrl || buildInviteLink(invite.inviterPhone, invite.inviterName, invite.appPublicUrl);
   const message = buildInviteMessage(invite.inviterName, link);
   const encodedMsg = encodeURIComponent(message);
   const smsHref = `sms:+91${invite.phone}?body=${encodedMsg}`;
   const waHref = `https://wa.me/91${invite.phone}?text=${encodedMsg}`;
+
+  const sendDirectSms = async () => {
+    setSendingSms(true);
+    setSmsError("");
+    try {
+      const res = await api.connectByPhone(invite.phone, invite.savedName, { sendSms: true, inviteOrigin: invite.appPublicUrl || window.location.origin });
+      if (res.smsSent) {
+        setSmsSent(true);
+        onNotify?.({ title: "SMS Sent!", body: `Invite sent to +91 ${invite.phone} via ${res.smsProvider}.`, tone: "success" });
+      } else {
+        setSmsError(res.smsError || "SMS provider not configured on server yet.");
+      }
+    } catch (e) {
+      setSmsError(e.message || "Failed to send SMS");
+    } finally {
+      setSendingSms(false);
+    }
+  };
 
   const copyText = async (txt, label = "Invite copied") => {
     try {
@@ -208,6 +230,21 @@ function InviteOptionsCard({ T, invite, onNotify, onDone }) {
       <p style={{ margin: "0 0 10px", fontSize: 11.5, color: T.textMuted, lineHeight: 1.45 }}>
         Saved to your Contacts! Send them this invite link — when they open it and sign in, you'll connect automatically in chat:
       </p>
+
+      {invite.smsConfigured ? (
+        <button
+          onClick={sendDirectSms}
+          disabled={sendingSms || smsSent}
+          style={{ width: "100%", marginBottom: 8, display: "flex", alignItems: "center", justifyContent: "center", gap: 6, background: smsSent ? "#15803D" : brandGradient, color: "#fff", borderRadius: 10, padding: "10px 10px", fontSize: 12.5, fontWeight: 700 }}
+        >
+          <Send size={14} /> {smsSent ? `Real SMS sent to +91 ${invite.phone}` : sendingSms ? "Sending SMS…" : `Send Real SMS via ${invite.smsProvider}`}
+        </button>
+      ) : (
+        <p style={{ margin: "0 0 8px", fontSize: 10.5, color: T.textFaint, background: T.card, border: `1px solid ${T.border}`, borderRadius: 8, padding: "6px 8px" }}>
+          Direct server SMS needs an SMS provider key (`SMS_PROVIDER` + `SMS_API_KEY` on Render). Use the buttons below to send straight from your phone now:
+        </p>
+      )}
+      {smsError && <p style={{ margin: "0 0 8px", fontSize: 11, color: "#EF4444" }}>{smsError}</p>}
 
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginBottom: 8 }}>
         <a href={smsHref} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, background: "#0284C7", color: "#fff", borderRadius: 10, padding: "9px 8px", fontSize: 12, fontWeight: 700, textDecoration: "none" }}>
@@ -273,7 +310,7 @@ function NewChatModal({ T, open, onClose, presence, onSelectChat, onCreateGroup,
     }
     setConnectBusy(true);
     try {
-      const res = await api.connectByPhone(clean, friendName.trim());
+      const res = await api.connectByPhone(clean, friendName.trim(), { inviteOrigin: window.location.origin });
       if (res.status === "connected" && res.chat) {
         onNotify?.({ title: "Connected!", body: `Opened chat with ${res.user?.name || "your friend"}.`, tone: "success" });
         onClose();
@@ -782,9 +819,20 @@ function LoginScreen({ T, onLoggedIn }) {
   const [busy, setBusy] = useState(false);
   const [country, setCountry] = useState({ flag: "🇮🇳", name: "India", dial: "+91" });
   const [countryOpen, setCountryOpen] = useState(false);
+  const [otpMode, setOtpMode] = useState("demo");
+  const [smsProvider, setSmsProvider] = useState("demo");
   const isHostedStatic = window.location.hostname.endsWith("github.io");
   const [serverOpen, setServerOpen] = useState(() => isHostedStatic && !getServerOrigin());
   const [serverUrl, setServerUrl] = useState(() => getServerOrigin());
+
+  useEffect(() => {
+    api.getSmsStatus()
+      .then((st) => {
+        setOtpMode(st.mode || "demo");
+        setSmsProvider(st.provider || "demo");
+      })
+      .catch(() => {});
+  }, [serverUrl]);
 
   const saveServer = (val) => {
     setServerUrl(val);
@@ -807,7 +855,12 @@ function LoginScreen({ T, onLoggedIn }) {
 
   const sendOtp = async () => {
     setError(""); setBusy(true);
-    try { await api.sendOtp(phone); setStep("otp"); }
+    try {
+      const res = await api.sendOtp(phone);
+      if (res.mode) setOtpMode(res.mode);
+      if (res.provider) setSmsProvider(res.provider);
+      setStep("otp");
+    }
     catch (e) { setError(e.message); }
     finally { setBusy(false); }
   };
@@ -848,8 +901,12 @@ function LoginScreen({ T, onLoggedIn }) {
         })()}
         <p style={{ fontSize: 13.5, color: T.textMuted, marginTop: 0, lineHeight: 1.55 }}>
           {step === "phone"
-            ? "Connect instantly across phones and laptops. Demo OTP is always 1234."
-            : `Enter the 4-digit code sent to ${country.dial} ${phone} (demo: 1234)`}
+            ? (otpMode === "sms"
+                ? `We'll send a real 4-digit SMS OTP via ${smsProvider} to your phone number.`
+                : "Connect instantly across phones and laptops. Demo OTP is 1234 until an SMS provider key is added.")
+            : (otpMode === "sms"
+                ? `Enter the 4-digit OTP sent by SMS to ${country.dial} ${phone}.`
+                : `Enter the 4-digit code for ${country.dial} ${phone} (demo: 1234)`)}
         </p>
 
         {step === "phone" ? (

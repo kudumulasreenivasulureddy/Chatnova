@@ -76,6 +76,7 @@ async function request(path, opts = {}, isRetry = false) {
 }
 
 export const api = {
+  getSmsStatus: () => request("/auth/sms-status"),
   sendOtp: (phone) => request("/auth/send-otp", { method: "POST", body: JSON.stringify({ phone }) }),
   verifyOtp: (phone, code, name) =>
     request("/auth/verify-otp", {
@@ -86,7 +87,7 @@ export const api = {
   getChats: () => request("/chats"),
   getChat: (chatId) => request(`/chats/${chatId}`),
   startPersonalChat: (otherUserId) => request("/chats/personal", { method: "POST", body: JSON.stringify({ otherUserId }) }),
-  connectByPhone: (phone, name) => request("/chats/connect-by-phone", { method: "POST", body: JSON.stringify({ phone, name }) }),
+  connectByPhone: (phone, name, opts = {}) => request("/chats/connect-by-phone", { method: "POST", body: JSON.stringify({ phone, name, ...opts }) }),
   createGroup: (name, memberIds, isSecret) => request("/chats/group", { method: "POST", body: JSON.stringify({ name, memberIds, isSecret }) }),
   getMessages: (chatId) => request(`/chats/${chatId}/messages`),
   sendMessage: (chatId, payload) => request(`/chats/${chatId}/messages`, { method: "POST", body: JSON.stringify(payload) }),

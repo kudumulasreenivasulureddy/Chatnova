@@ -1,7 +1,9 @@
 import { Router } from "express";
+import crypto from "node:crypto";
 import { db, uuid } from "../db.js";
 import { signAccessToken, createSession, rotateSession } from "../services/sessionService.js";
 import { otpSendLimiter, otpVerifyLimiter } from "../services/security/rateLimiter.js";
+import { getSmsConfig, getAppPublicUrl, sendOtpSms } from "../services/smsService.js";
 
 const router = Router();
 
@@ -9,28 +11,58 @@ function normalizePhone(raw) {
   return String(raw || "").replace(/\D/g, "").slice(-10);
 }
 
+function hashOtp(phone, code) {
+  return crypto.createHash("sha256").update(`${phone}:${code}`).digest("hex");
+}
+
+// GET /api/auth/sms-status — Public non-secret config check for Login / Invite UI
+router.get("/sms-status", (req, res) => {
+  const cfg = getSmsConfig();
+  res.json({
+    configured: cfg.configured,
+    provider: cfg.provider,
+    mode: cfg.configured ? "sms" : "demo",
+    appPublicUrl: getAppPublicUrl(),
+  });
+});
+
 // POST /api/auth/send-otp  { phone }
 // Rate-limited (5 per 10 min per phone) — brute-force / OTP-spam protection.
+// Uses real SMS provider (Twilio / Fast2SMS / MSG91 / 2Factor) when configured;
+// otherwise falls back cleanly to demo OTP "1234".
 router.post("/send-otp", otpSendLimiter, async (req, res) => {
   const phone = normalizePhone(req.body?.phone);
   if (phone.length !== 10) {
     return res.status(400).json({ error: "Valid 10-digit phone number required" });
   }
 
-  // TODO(you): Demo mode uses a fixed OTP so you can test without an SMS provider.
-  // Swap this block for a real SMS gateway before going to production, e.g.:
-  //   Twilio:  await twilioClient.messages.create({ to: phone, body: `Your code is ${code}` })
-  //   MSG91 / other Indian providers also work well for OTP delivery.
-  // Required env vars once you wire a provider in: SMS_PROVIDER, SMS_API_KEY, SMS_SENDER_ID
-  const code = "1234";
+  const cfg = getSmsConfig();
+  const code = cfg.configured ? String(crypto.randomInt(1000, 10000)) : "1234";
   const expiresAt = Date.now() + 5 * 60 * 1000;
 
+  if (cfg.configured) {
+    try {
+      await sendOtpSms(phone, code);
+    } catch (e) {
+      console.error(`[SMS OTP] ${cfg.provider} failed for +91${phone}:`, e.message);
+      return res.status(502).json({ error: `SMS delivery failed (${cfg.provider}): ${e.message}` });
+    }
+  }
+
   await db.read();
-  db.data.otps[phone] = { code, expiresAt };
+  db.data.otps[phone] = {
+    codeHash: hashOtp(phone, code),
+    expiresAt,
+    mode: cfg.configured ? "sms" : "demo",
+  };
   await db.write();
 
-  console.log(`[OTP] ${phone} -> ${code} (demo mode, valid 5 min)`);
-  res.json({ ok: true, message: "OTP sent", demoHint: "Use 1234 in demo mode" });
+  if (cfg.configured) {
+    console.log(`[OTP] Sent real SMS via ${cfg.provider} to +91${phone.slice(0, 2)}******${phone.slice(-2)}`);
+    return res.json({ ok: true, mode: "sms", provider: cfg.provider, message: `OTP sent via SMS to +91 ${phone}` });
+  }
+  console.log(`[OTP] ${phone} -> 1234 (demo mode, valid 5 min)`);
+  res.json({ ok: true, mode: "demo", provider: "demo", message: "OTP sent (demo mode)", demoHint: "Use 1234 in demo mode" });
 });
 
 // POST /api/auth/verify-otp  { phone, code, name?, deviceId, deviceName }
@@ -48,7 +80,10 @@ router.post("/verify-otp", otpVerifyLimiter, async (req, res) => {
 
   await db.read();
   const record = db.data.otps[phone];
-  if (!record || record.code !== code || Date.now() > record.expiresAt) {
+  const validHash = record?.codeHash
+    ? crypto.timingSafeEqual(Buffer.from(record.codeHash, "hex"), Buffer.from(hashOtp(phone, code), "hex"))
+    : (record?.code === code);
+  if (!record || !validHash || Date.now() > record.expiresAt) {
     return res.status(400).json({ error: "Invalid or expired OTP" });
   }
   delete db.data.otps[phone];

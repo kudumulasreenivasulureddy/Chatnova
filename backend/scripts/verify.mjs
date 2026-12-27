@@ -39,6 +39,9 @@ try {
   const health = await (await fetch(`${BASE}/api/health`)).json();
   assert(health.ok && health.database?.engine, `GET /api/health (${health.database?.engine})`);
 
+  const smsStatus = await (await fetch(`${BASE}/api/auth/sms-status`)).json();
+  assert(typeof smsStatus.configured === "boolean" && smsStatus.mode, `GET /api/auth/sms-status (${smsStatus.mode})`);
+
   await fetch(`${BASE}/api/auth/send-otp`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
