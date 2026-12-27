@@ -15,6 +15,7 @@ import {
   REALTIME_COLLECTIONS,
 } from "../db.js";
 import { getLanUrls, getRealtimeStats } from "../realtime/realtimeServer.js";
+import { getHttpMetrics } from "../realtime/requestMetrics.js";
 
 const router = Router();
 
@@ -373,6 +374,7 @@ router.get("/metrics", (req, res) => {
       activeCallsCount: rt.activeCallsCount,
       transportMode: rt.transportMode,
     },
+    http: getHttpMetrics(),
     database: {
       engine: dbInfo.engine,
       journalMode: dbInfo.journalMode,

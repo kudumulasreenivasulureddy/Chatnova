@@ -16,6 +16,7 @@ if (fs.existsSync(envPath) && typeof process.loadEnvFile === "function") {
 import { initDB, db, uuid, getDbEngineInfo, checkpointWal } from "./db.js";
 import { requireAuth } from "./middleware/auth.js";
 import { gzipCompression } from "./middleware/compression.js";
+import { metricsMiddleware } from "./realtime/requestMetrics.js";
 import { generalApiLimiter } from "./services/security/rateLimiter.js";
 import { sweepExpiredMessages } from "./services/security/disappearingService.js";
 import { sendDueReminders } from "./services/events/eventService.js";
@@ -94,6 +95,7 @@ app.use((req, res, next) => {
 app.use("/api/payments/webhooks", paymentWebhookRoutes);
 
 app.use(express.json({ limit: "2mb" }));
+app.use(metricsMiddleware);
 app.use("/api", generalApiLimiter);
 
 // Serve uploaded files safely with anti-sniffing & forced download for non-media files

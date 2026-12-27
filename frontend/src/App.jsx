@@ -422,18 +422,52 @@ function ToastStack({ toasts, onDismiss }) {
     </div>
   );
 }
-// Splits message text on "@Word" tokens (letters/numbers/spaces stop at the next @ or
-// punctuation-free boundary) and renders each as a highlighted span. Purely visual —
-// the actual mentions[] array (who gets highlighted as "mentioned") is computed server-side.
+// Safely highlights "@Mentions" and auto-links http(s) URLs using pure JSX (no innerHTML).
 function renderTextWithMentions(text = "", T) {
-  const parts = text.split(/(@[A-Za-z][A-Za-z0-9 ]{0,30}?)(?=[.,!?\n]|$| @)/g);
-  return parts.map((part, i) =>
-    part.startsWith("@") ? (
-      <span key={i} style={{ fontWeight: 700, color: violet }}>{part}</span>
-    ) : (
-      <React.Fragment key={i}>{part}</React.Fragment>
-    )
-  );
+  const tokenRe = /(https?:\/\/[^\s<>"']+|@[A-Za-z][A-Za-z0-9 ]{0,30}?(?=[.,!?\n]|$| @))/g;
+  const parts = String(text).split(tokenRe);
+  return parts.map((part, i) => {
+    if (/^https?:\/\//i.test(part)) {
+      return (
+        <a
+          key={i}
+          href={part}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={(e) => e.stopPropagation()}
+          style={{ color: "#0284C7", textDecoration: "underline", wordBreak: "break-all" }}
+        >
+          {part}
+        </a>
+      );
+    }
+    if (part.startsWith("@")) {
+      return <span key={i} style={{ fontWeight: 700, color: violet }}>{part}</span>;
+    }
+    return <React.Fragment key={i}>{part}</React.Fragment>;
+  });
+}
+
+// Gentle Web Audio notification chime (zero external audio file; respects pc_sound toggle).
+function playMessageChime() {
+  if (localStorage.getItem("pc_sound") === "0") return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(660, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.08);
+    gain.gain.setValueAtTime(0.06, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.18);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.19);
+    setTimeout(() => ctx.close().catch(() => {}), 300);
+  } catch {}
 }
 
 function Avatar({ name, size = 40, online, color = "#7C6FE0", avatarUrl }) {
@@ -1066,6 +1100,13 @@ function HomeScreen({ T, dark, setDark, unreadAlerts = 0, presence, connState, m
   }, [me?.id, refresh]);
 
   useEffect(() => {
+    const totalUnread = chats.reduce((sum, c) => sum + (c.unread || 0), 0);
+    document.title = totalUnread > 0
+      ? `(${totalUnread > 99 ? "99+" : totalUnread}) Chatnova — Real-Time Messaging`
+      : "Chatnova — Real-Time Messaging";
+  }, [chats]);
+
+  useEffect(() => {
     if (!activeChatId) return;
     setChats((prev) => prev.map((c) => (c.id === activeChatId && c.unread > 0 ? { ...c, unread: 0 } : c)));
   }, [activeChatId]);
@@ -1245,6 +1286,7 @@ function ProfileScreen({ T, dark, setDark, me, setMe, onBack, onLogout, onOpenDe
   const [usernameStatus, setUsernameStatus] = useState(null); // null | 'checking' | 'available' | 'taken' | 'invalid'
   const [saved, setSaved] = useState(false);
   const [notifOn, setNotifOn] = useState(Notification?.permission === "granted");
+  const [soundOn, setSoundOn] = useState(() => localStorage.getItem("pc_sound") !== "0");
   const [photoBusy, setPhotoBusy] = useState(false);
   const [photoError, setPhotoError] = useState("");
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -1361,6 +1403,23 @@ function ProfileScreen({ T, dark, setDark, me, setMe, onBack, onLogout, onOpenDe
           </div>
           <button onClick={toggleNotif} style={{ width: 40, height: 22, borderRadius: 999, background: notifOn ? green : "#ccc", position: "relative" }}>
             <span style={{ position: "absolute", top: 2, left: notifOn ? 20 : 2, width: 18, height: 18, borderRadius: "50%", background: "#fff" }} />
+          </button>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px 0", borderTop: `1px solid ${T.border}` }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <Activity size={17} color={T.textMuted} />
+            <span style={{ fontSize: 13.5, color: T.text }}>Message chime sound</span>
+          </div>
+          <button
+            onClick={() => {
+              const next = !soundOn;
+              setSoundOn(next);
+              localStorage.setItem("pc_sound", next ? "1" : "0");
+              if (next) playMessageChime();
+            }}
+            style={{ width: 40, height: 22, borderRadius: 999, background: soundOn ? green : "#ccc", position: "relative" }}
+          >
+            <span style={{ position: "absolute", top: 2, left: soundOn ? 20 : 2, width: 18, height: 18, borderRadius: "50%", background: "#fff", transition: "left .15s" }} />
           </button>
         </div>
         <button onClick={onOpenDevices} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", padding: "12px 0", borderTop: `1px solid ${T.border}` }}>
@@ -2400,10 +2459,13 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
 
   const title = chat.type === "group" ? chat.name : chat.otherUser?.name;
   const online = chat.type === "personal" && presence.has(chat.otherUser?.id);
+  const groupOnlineCount = chat.type === "group" && detail?.members
+    ? detail.members.filter((m) => m.id === me.id || presence.has(m.id)).length
+    : 0;
   const subtitle = typingUsers.size > 0
     ? (chat.type === "group" ? `${typingUsers.size} typing…` : "typing…")
     : chat.type === "group"
-      ? (detail?.members?.map((m) => m.name).join(", ") || `${chat.memberCount} members`)
+      ? `${detail?.members?.length || chat.memberCount || 0} members${groupOnlineCount > 0 ? ` · ${groupOnlineCount} online` : ""}`
       : (online ? "online" : formatLastSeen(lastSeen?.[chat.otherUser?.id]));
 
   return (
@@ -5510,6 +5572,7 @@ export default function App() {
       if (msg.from === me.id) return;
       const inThisChat = screenRef.current === "chat" && activeChatRef.current?.id === msg.chatId;
       if (!inThisChat) {
+        playMessageChime();
         socket?.emit("message:delivered", { chatId: msg.chatId, messageId: msg.id });
         if (document.hidden && Notification?.permission === "granted") {
           new Notification("New message", { body: msg.text || `Sent a ${msg.kind}` });
