@@ -101,7 +101,7 @@ app.use("/api", generalApiLimiter);
 // Serve uploaded files safely with anti-sniffing & forced download for non-media files
 app.use("/uploads", (req, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
-  if (!/\.(jpg|jpeg|png|gif|webp|mp4|webm|mov|mp3|ogg|wav|m4a)$/i.test(req.path)) {
+  if (!/\.(jpg|jpeg|png|gif|webp|mp4|webm|mov|mp3|ogg|wav|m4a|aac)$/i.test(req.path)) {
     res.setHeader("Content-Disposition", "attachment");
   }
   next();

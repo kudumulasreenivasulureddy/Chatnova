@@ -18,7 +18,7 @@ fs.mkdirSync(uploadDir, { recursive: true });
 const ALLOWED = {
   image: { mimes: ["image/jpeg", "image/png", "image/gif", "image/webp"], exts: [".jpg", ".jpeg", ".png", ".gif", ".webp"] },
   video: { mimes: ["video/mp4", "video/webm", "video/quicktime"], exts: [".mp4", ".webm", ".mov"] },
-  voice: { mimes: ["audio/webm", "audio/mpeg", "audio/ogg", "audio/wav", "audio/mp4"], exts: [".webm", ".mp3", ".ogg", ".wav", ".m4a"] },
+  voice: { mimes: ["audio/webm", "audio/mpeg", "audio/ogg", "audio/wav", "audio/mp4", "audio/x-m4a", "audio/aac"], exts: [".webm", ".mp3", ".ogg", ".wav", ".m4a", ".aac"] },
   document: { mimes: ["application/pdf", "text/plain", "application/msword",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "application/vnd.ms-excel", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -29,8 +29,9 @@ const ALLOWED = {
 const BLOCKED_EXTS = [".html", ".htm", ".svg", ".js", ".mjs", ".exe", ".sh", ".bat", ".php"];
 
 function kindFromMime(mime = "") {
+  const baseMime = String(mime).split(";")[0].trim().toLowerCase();
   for (const [kind, spec] of Object.entries(ALLOWED)) {
-    if (spec.mimes.includes(mime)) return kind;
+    if (spec.mimes.includes(baseMime)) return kind;
   }
   return null;
 }

@@ -5,11 +5,15 @@ import { otpSendLimiter, otpVerifyLimiter } from "../services/security/rateLimit
 
 const router = Router();
 
+function normalizePhone(raw) {
+  return String(raw || "").replace(/\D/g, "").slice(-10);
+}
+
 // POST /api/auth/send-otp  { phone }
 // Rate-limited (5 per 10 min per phone) — brute-force / OTP-spam protection.
 router.post("/send-otp", otpSendLimiter, async (req, res) => {
-  const { phone } = req.body;
-  if (!phone || phone.length < 10) {
+  const phone = normalizePhone(req.body?.phone);
+  if (phone.length !== 10) {
     return res.status(400).json({ error: "Valid 10-digit phone number required" });
   }
 
@@ -34,7 +38,13 @@ router.post("/send-otp", otpSendLimiter, async (req, res) => {
 // deviceId should be a stable per-device identifier generated once on the client
 // (e.g. stored in localStorage) — this is what powers Multi-device Login / Device Manager.
 router.post("/verify-otp", otpVerifyLimiter, async (req, res) => {
-  const { phone, code, name, deviceId, deviceName } = req.body;
+  const phone = normalizePhone(req.body?.phone);
+  const code = String(req.body?.code || "").trim();
+  const { name, deviceId, deviceName } = req.body || {};
+
+  if (phone.length !== 10) {
+    return res.status(400).json({ error: "Valid 10-digit phone number required" });
+  }
 
   await db.read();
   const record = db.data.otps[phone];
@@ -49,9 +59,10 @@ router.post("/verify-otp", otpVerifyLimiter, async (req, res) => {
     user = {
       id: "u_" + uuid().slice(0, 8),
       phone,
-      name: name || `User ${phone.slice(-4)}`,
-      avatarColor: "#25D366",
+      name: name?.trim() || `User ${phone.slice(-4)}`,
+      avatarColor: "#00A884",
       status: "",
+      lastSeen: Date.now(),
       createdAt: Date.now(),
       privacySettings: {
         lastSeen: "everyone", onlineStatus: "everyone", profilePhoto: "everyone", about: "everyone",
