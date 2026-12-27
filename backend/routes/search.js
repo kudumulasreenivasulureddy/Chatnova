@@ -31,12 +31,15 @@ router.get("/", async (req, res) => {
 
   const lowerQ = q.toLowerCase();
   const users = db.data.users
-    .filter((u) => u.id !== req.userId && u.name.toLowerCase().includes(lowerQ))
+    .filter((u) => u.id !== req.userId && (
+      (u.name || "").toLowerCase().includes(lowerQ) ||
+      (u.username || "").toLowerCase().includes(lowerQ)
+    ))
     .slice(0, limit)
-    .map((u) => ({ id: u.id, name: u.name, avatarColor: u.avatarColor }));
+    .map((u) => ({ id: u.id, name: u.name, username: u.username || null, avatarColor: u.avatarColor, avatarUrl: u.avatarUrl || null }));
 
-  const events = db.data.events
-    .filter((e) => (e.creatorId === req.userId || e.inviteeUserIds.includes(req.userId)) && e.title.toLowerCase().includes(lowerQ))
+  const events = (db.data.events || [])
+    .filter((e) => (e.creatorId === req.userId || (e.inviteeUserIds || []).includes(req.userId)) && (e.title || "").toLowerCase().includes(lowerQ))
     .slice(0, limit)
     .map((e) => ({ id: e.id, title: e.title, date: e.date }));
 

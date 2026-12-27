@@ -1,4 +1,5 @@
 import { db } from "../../db.js";
+import { emitToChatMembers } from "../../realtime/realtimeServer.js";
 
 // Off / 24h / 7d / 30d, plus a custom option if the caller passes a raw ms value —
 // the architecture supports any duration, these are just the UI presets from the spec.
@@ -17,6 +18,7 @@ export async function setDisappearing(userId, chatId, preset) {
   const durationMs = preset in DURATION_PRESETS ? DURATION_PRESETS[preset] : Number(preset) || null;
   chat.disappearing = { enabled: !!durationMs, durationMs };
   await db.write();
+  emitToChatMembers(chat, "chat:updated", { chatId: chat.id, disappearing: chat.disappearing });
   return chat.disappearing;
 }
 
