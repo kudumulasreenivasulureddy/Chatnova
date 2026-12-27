@@ -146,7 +146,7 @@ router.post("/:id/messages", async (req, res) => {
     }
   }
 
-  const { text, kind, fileUrl, scheduledFor, cipher, location, poll, liveDurationMs, clientTempId } = req.body;
+  const { text, kind, fileUrl, scheduledFor, cipher, location, poll, liveDurationMs, clientTempId, replyTo } = req.body;
   if (kind === "poll") {
     if (!poll?.question?.trim() || !Array.isArray(poll.options) || poll.options.filter((o) => o?.trim()).length < 2) {
       return res.status(400).json({ error: "A poll needs a question and at least 2 options" });
@@ -173,11 +173,28 @@ router.post("/:id/messages", async (req, res) => {
   // frontend/src/crypto.js) and sends `cipher: { iv, ciphertext }`. The server stores
   // and relays this opaque blob only — it CANNOT decrypt it (no private key exists
   // server-side). `text` is intentionally left empty for secret-chat messages.
+  // Optional quoted reply reference (sanitized snapshot so deleted originals still render context)
+  let replyRef = null;
+  if (replyTo?.id) {
+    const orig = db.data.messages.find((m) => m.id === replyTo.id && m.chatId === chat.id);
+    if (orig) {
+      const origSender = db.data.users.find((u) => u.id === orig.from);
+      replyRef = {
+        id: orig.id,
+        from: orig.from,
+        senderName: origSender?.name || "Unknown",
+        kind: orig.kind || "text",
+        text: chat.isSecret ? "Encrypted message" : String(orig.text || "").slice(0, 120),
+      };
+    }
+  }
+
   const now = Date.now();
   const otherOnlineMembers = chat.members.filter((m) => m !== req.userId && isUserOnline(m));
   const message = {
     id: uuid(),
     clientTempId: clientTempId || null,
+    replyTo: replyRef,
     chatId: chat.id,
     from: req.userId,
     text: chat.isSecret ? "" : (text?.trim() || ""),

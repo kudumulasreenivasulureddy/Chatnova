@@ -295,3 +295,49 @@ textarea:focus {
 .cn-composer {
   padding-bottom: max(10px, env(safe-area-inset-bottom));
 }
+
+/* Bouncing typing dots bubble */
+@keyframes cn-bounce {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.45; }
+  30% { transform: translateY(-4px); opacity: 1; }
+}
+.cn-typing-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 2px;
+}
+.cn-typing-dots span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: cn-bounce 1.2s infinite ease-in-out;
+}
+.cn-typing-dots span:nth-child(2) { animation-delay: 0.16s; }
+.cn-typing-dots span:nth-child(3) { animation-delay: 0.32s; }
+
+/* Floating scroll-to-bottom button */
+.cn-scroll-btn {
+  position: absolute;
+  right: 18px;
+  bottom: 78px;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
+  z-index: 6;
+}
+
+/* Reply quote bar inside message bubble */
+.cn-reply-quote {
+  border-left: 3px solid var(--cn-accent);
+  background: rgba(0, 168, 132, 0.09);
+  border-radius: 6px;
+  padding: 5px 8px;
+  margin-bottom: 5px;
+  font-size: 11.5px;
+}

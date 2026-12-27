@@ -15,6 +15,7 @@ if (fs.existsSync(envPath) && typeof process.loadEnvFile === "function") {
 
 import { initDB, db, uuid, getDbEngineInfo, checkpointWal } from "./db.js";
 import { requireAuth } from "./middleware/auth.js";
+import { gzipCompression } from "./middleware/compression.js";
 import { generalApiLimiter } from "./services/security/rateLimiter.js";
 import { sweepExpiredMessages } from "./services/security/disappearingService.js";
 import { sendDueReminders } from "./services/events/eventService.js";
@@ -77,6 +78,7 @@ const allowedOrigins = process.env.CORS_ORIGIN
 const app = express();
 app.set("trust proxy", 1);
 app.use(cors({ origin: allowedOrigins, credentials: allowedOrigins !== "*" }));
+app.use(gzipCompression);
 
 // Baseline production security headers
 app.use((req, res, next) => {
@@ -133,6 +135,8 @@ app.get("/api/health", (req, res) => {
     },
   });
 });
+
+app.get("/api/ping", (req, res) => res.json({ ok: true, ts: Date.now() }));
 
 app.get("/api/presence", requireAuth, (req, res) => {
   res.json({ online: getOnlineUserIds(), lastSeen: getLastSeenMap(), serverTime: Date.now() });

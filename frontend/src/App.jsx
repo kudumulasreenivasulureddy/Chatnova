@@ -11,7 +11,7 @@ import {
   CheckCircle2, XCircle, Loader2, Filter, IndianRupee, Users2, RefreshCw,
   ListTodo, StickyNote, ShieldQuestion, Activity, Gauge, FileSearch, Plane,
   PartyPopper, Tag, BookOpen, Trash, ToggleLeft, ToggleRight, Info,
-  MapPin, Forward, Pin, Link2, Sticker, BarChart3, Wifi, WifiOff, Copy, Download,
+  MapPin, Forward, Pin, Link2, Sticker, BarChart3, Wifi, WifiOff, Copy, Download, CornerUpLeft, ArrowDown,
 } from "lucide-react";
 import QRCode from "qrcode";
 import jsQR from "jsqr";
@@ -373,16 +373,20 @@ function LiveStatusModal({ T, open, onClose, connState, onlineCount, myOnlineDev
               )}
             </div>
 
-            <div style={{ display: "flex", gap: 6, marginBottom: 8 }}>
+            <div style={{ display: "flex", gap: 6, marginBottom: 8, flexWrap: "wrap" }}>
               <button onClick={runSnapshot} disabled={backupBusy} style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 6, background: T.bg, border: `1px solid ${T.border}`, color: T.text, borderRadius: 11, padding: 9, fontSize: 11.5, fontWeight: 700 }}>
                 <Cloud size={13} /> {backupBusy ? "Working…" : "Snapshot"}
               </button>
               <button onClick={runCheckpoint} disabled={backupBusy} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, background: T.bg, border: `1px solid ${T.border}`, color: T.text, borderRadius: 11, padding: "9px 11px", fontSize: 11.5, fontWeight: 700 }}>
                 <RefreshCw size={13} /> Flush WAL
               </button>
-              <button onClick={() => api.exportCollectionCsv("messages").catch(() => {})} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, background: T.bg, border: `1px solid ${T.border}`, color: T.text, borderRadius: 11, padding: "9px 11px", fontSize: 11.5, fontWeight: 700 }} title="Export messages as CSV">
-                <Download size={13} /> CSV
-              </button>
+            </div>
+            <div style={{ display: "flex", gap: 5, marginBottom: 8 }}>
+              {["messages", "tasks", "notes", "contacts"].map((col) => (
+                <button key={col} onClick={() => api.exportCollectionCsv(col).catch(() => {})} style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 4, background: T.bg, border: `1px solid ${T.border}`, color: T.textMuted, borderRadius: 9, padding: "6px 4px", fontSize: 10.5, fontWeight: 600 }} title={`Export ${col} CSV`}>
+                  <Download size={11} /> {col}
+                </button>
+              ))}
             </div>
             {backupMsg && <p style={{ margin: "0 0 10px", fontSize: 11, color: "#16A34A", textAlign: "center" }}>{backupMsg}</p>}
           </>
@@ -962,7 +966,7 @@ function StatusViewerScreen({ T, userId, isMine, onBack, onDeleted }) {
 }
 
 /* ---------------- Home ---------------- */
-function HomeScreen({ T, presence, connState, myOnlineDevices, activeChatId, onOpenLiveModal, onOpenChat, onOpenAI, onOpenProfile, onOpenCreateGroup, onOpenVoice, me,
+function HomeScreen({ T, dark, setDark, unreadAlerts = 0, presence, connState, myOnlineDevices, activeChatId, onOpenLiveModal, onOpenChat, onOpenAI, onOpenProfile, onOpenCreateGroup, onOpenVoice, me,
   onOpenCommunities, onOpenChannels, onOpenBusiness, onOpenEvents, onOpenNotifications, onOpenGlobalSearch, onOpenPayments,
   onOpenAssistant, onOpenTasks, onOpenNotes, onOpenContacts, onOpenStatus }) {
   const [chats, setChats] = useState([]);
@@ -1093,8 +1097,11 @@ function HomeScreen({ T, presence, connState, myOnlineDevices, activeChatId, onO
             <h1 style={{ fontSize: 19, fontWeight: 800, margin: 0, color: T.text, letterSpacing: -0.3 }}>Chatnova</h1>
             {connState && <LiveStatusPill T={T} connState={connState} myOnlineDevices={myOnlineDevices} onClick={onOpenLiveModal} />}
           </div>
-          <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
-            <button className="cn-icon-btn" title="Voice assistant" onClick={onOpenVoice}><Mic size={18} color={T.textMuted} /></button>
+          <div style={{ display: "flex", gap: 2, alignItems: "center" }}>
+            <button className="cn-icon-btn" title={dark ? "Light mode" : "Dark mode"} onClick={() => setDark?.((v) => !v)}>
+              {dark ? <Sun size={17} color={T.textMuted} /> : <Moon size={17} color={T.textMuted} />}
+            </button>
+            <button className="cn-icon-btn" title="Voice assistant" onClick={onOpenVoice}><Mic size={17} color={T.textMuted} /></button>
             <button className="cn-icon-btn" title="New group" onClick={onOpenCreateGroup}><Plus size={19} color={T.textMuted} /></button>
             <button title="Profile & settings" onClick={onOpenProfile} style={{ marginLeft: 4 }}><Avatar name={me?.name || "?"} size={32} color={me?.avatarColor} avatarUrl={me?.avatarUrl} /></button>
           </div>
@@ -1118,12 +1125,17 @@ function HomeScreen({ T, presence, connState, myOnlineDevices, activeChatId, onO
           { icon: Wallet, label: "Pay", onClick: onOpenPayments, color: "#16A34A" },
           { icon: ListTodo, label: "Tasks", onClick: onOpenTasks, color: "#2563EB" },
           { icon: StickyNote, label: "Notes", onClick: onOpenNotes, color: "#D97706" },
-          { icon: Bell, label: "Alerts", onClick: onOpenNotifications, color: "#CA8A04" },
+          { icon: Bell, label: "Alerts", onClick: onOpenNotifications, color: "#CA8A04", badge: unreadAlerts },
           { icon: Search, label: "Explore", onClick: onOpenGlobalSearch, color: "#0284C7" },
         ].map((it) => (
-          <button key={it.label} className="cn-chip" onClick={it.onClick} style={{ background: `${it.color}14`, color: T.text, borderColor: `${it.color}28` }}>
+          <button key={it.label} className="cn-chip" onClick={it.onClick} style={{ background: `${it.color}14`, color: T.text, borderColor: `${it.color}28`, position: "relative" }}>
             <it.icon size={14} color={it.color} />
             <span>{it.label}</span>
+            {it.badge > 0 && (
+              <span style={{ background: "#EF4444", color: "#fff", borderRadius: 999, fontSize: 9.5, fontWeight: 700, padding: "1px 5px", lineHeight: 1.2 }}>
+                {it.badge > 99 ? "99+" : it.badge}
+              </span>
+            )}
           </button>
         ))}
       </div>
@@ -1814,7 +1826,7 @@ function CreateGroupScreen({ T, onBack, onCreated }) {
 }
 
 /* ---------------- Message bubble ---------------- */
-function MessageBubble({ T, m, mine, meId, senderName, onEdit, onDelete, onReact, onStar, onPin, onForward, onStopLive }) {
+function MessageBubble({ T, m, mine, meId, senderName, onReply, onEdit, onDelete, onReact, onStar, onPin, onForward, onStopLive }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(m.text);
@@ -1890,6 +1902,14 @@ function MessageBubble({ T, m, mine, meId, senderName, onEdit, onDelete, onReact
           {!mine && senderName && (
             <p style={{ margin: "0 0 2px", fontSize: 11.5, fontWeight: 700, color: green }}>{senderName}</p>
           )}
+          {m.replyTo && (
+            <div className="cn-reply-quote">
+              <p style={{ margin: 0, fontWeight: 700, fontSize: 10.5, color: green }}>{m.replyTo.senderName || "Message"}</p>
+              <p style={{ margin: "1px 0 0", color: T.textMuted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {m.replyTo.kind !== "text" ? `📎 ${m.replyTo.kind}` : m.replyTo.text}
+              </p>
+            </div>
+          )}
           {renderContent()}
           <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 3, marginTop: 3 }}>
             <span style={{ fontSize: 10, color: T.textMuted }}>{timeStr(m.time)}</span>
@@ -1909,6 +1929,7 @@ function MessageBubble({ T, m, mine, meId, senderName, onEdit, onDelete, onReact
         </div>
         {menuOpen && (
           <div style={{ display: "flex", justifyContent: mine ? "flex-end" : "flex-start", gap: 6, marginTop: 6, flexWrap: "wrap" }}>
+            {onReply && <button title="Reply" onClick={() => { onReply(m); setMenuOpen(false); }} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 999, padding: 6 }}><CornerUpLeft size={12} color={green} /></button>}
             <button onClick={() => onReact(m.id, "❤️")} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 999, padding: 6 }}><Heart size={12} color="#E0708A" /></button>
             <button onClick={() => onStar(m.id, !isStarred)} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 999, padding: 6 }}><Star size={12} color={isStarred ? "#F5C518" : T.textMuted} fill={isStarred ? "#F5C518" : "none"} /></button>
             <button onClick={() => onForward(m.id)} style={{ background: T.card, border: `1px solid ${T.border}`, borderRadius: 999, padding: 6 }}><Forward size={12} color={T.textMuted} /></button>
@@ -2022,6 +2043,8 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
   const [stickerOpen, setStickerOpen] = useState(false);
   const [pollOpen, setPollOpen] = useState(false);
   const [locationPickerOpen, setLocationPickerOpen] = useState(false);
+  const [replyTo, setReplyTo] = useState(null);
+  const [showScrollBtn, setShowScrollBtn] = useState(false);
   const scrollRef = useRef(null);
   const fileInputRef = useRef(null);
   const typingTimeout = useRef(null);
@@ -2217,8 +2240,16 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
     if (!text.trim()) return;
     if (chat.isSecret && !keysReady) { alert(isSecretChatSupported() ? "Setting up encryption…" : "This browser doesn't support Secret Chats (needs Web Crypto + IndexedDB)."); return; }
     const t = text.trim(); setText("");
+    const replySnapshot = replyTo ? {
+      id: replyTo.id,
+      from: replyTo.from,
+      senderName: replyTo.from === me.id ? me.name : (detail?.members?.find((u) => u.id === replyTo.from)?.name || chat.otherUser?.name || "User"),
+      kind: replyTo.kind || "text",
+      text: replyTo.text || "",
+    } : null;
+    setReplyTo(null);
     getSocket()?.emit("typing:stop", chat.id);
-    send({ text: t, kind: "text" });
+    send({ text: t, kind: "text", ...(replySnapshot ? { replyTo: replySnapshot } : {}) });
   };
 
   const scheduleText = async () => {
@@ -2404,6 +2435,10 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
 
       <div
         ref={scrollRef}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          setShowScrollBtn(el.scrollHeight - el.scrollTop - el.clientHeight > 220);
+        }}
         className={!wallpaper ? (T.bg === "#0B141A" ? "cn-chat-canvas-dark" : "cn-chat-canvas-light") : ""}
         style={{ flex: 1, overflowY: "auto", padding: "18px clamp(12px, 4vw, 48px)", ...(wallpaper ? { background: wallpaper } : {}) }}
       >
@@ -2429,12 +2464,45 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
                     </span>
                   </div>
                 )}
-                <MessageBubble T={T} m={m} mine={m.from === me.id} meId={me.id} senderName={senderName} onEdit={editMsg} onDelete={deleteMsg} onReact={reactMsg} onStar={starMsg} onPin={pinMsg} onForward={setForwardingId} onStopLive={stopLive} />
+                <MessageBubble T={T} m={m} mine={m.from === me.id} meId={me.id} senderName={senderName} onReply={setReplyTo} onEdit={editMsg} onDelete={deleteMsg} onReact={reactMsg} onStar={starMsg} onPin={pinMsg} onForward={setForwardingId} onStopLive={stopLive} />
               </React.Fragment>
             );
           })
         )}
+        {typingUsers.size > 0 && (
+          <div className="cn-msg-row" style={{ justifyContent: "flex-start" }}>
+            <div style={{ background: T.bubbleThem, color: T.textMuted, padding: "10px 14px", borderRadius: 14, borderTopLeftRadius: 4, boxShadow: "0 1px 2px rgba(11,20,26,.12)" }}>
+              <span className="cn-typing-dots"><span /><span /><span /></span>
+            </div>
+          </div>
+        )}
       </div>
+
+      {showScrollBtn && (
+        <button
+          className="cn-scroll-btn"
+          title="Scroll to latest"
+          onClick={() => scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" })}
+          style={{ background: T.card, border: `1px solid ${T.border}`, color: T.text }}
+        >
+          <ArrowDown size={18} />
+        </button>
+      )}
+
+      {replyTo && (
+        <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 14px", background: T.card, borderTop: `1px solid ${T.border}` }}>
+          <div style={{ width: 3, alignSelf: "stretch", borderRadius: 3, background: green }} />
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <p style={{ margin: 0, fontSize: 11, fontWeight: 700, color: green }}>
+              Replying to {replyTo.from === me.id ? "yourself" : (detail?.members?.find((u) => u.id === replyTo.from)?.name || chat.otherUser?.name || "message")}
+            </p>
+            <p style={{ margin: "1px 0 0", fontSize: 12, color: T.textMuted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {replyTo.kind !== "text" ? `📎 ${replyTo.kind}` : replyTo.text}
+            </p>
+          </div>
+          <button className="cn-icon-btn" onClick={() => setReplyTo(null)}><X size={15} color={T.textMuted} /></button>
+        </div>
+      )}
 
       {scheduledList.length > 0 && (
         <div style={{ padding: "6px 12px", borderTop: `1px solid ${T.border}` }}>
@@ -5240,6 +5308,8 @@ export default function App() {
   const [myOnlineDevices, setMyOnlineDevices] = useState(1);
   const [liveModalOpen, setLiveModalOpen] = useState(false);
   const [dbEvents, setDbEvents] = useState([]);
+  const [unreadAlerts, setUnreadAlerts] = useState(0);
+  const [wakingServer, setWakingServer] = useState(false);
   const [toasts, setToasts] = useState([]);
   const activeChatRef = useRef(null);
   const screenRef = useRef("home");
@@ -5274,9 +5344,23 @@ export default function App() {
   useEffect(() => { localStorage.setItem("pc_dark", dark ? "1" : "0"); }, [dark]);
 
   useEffect(() => {
+    let done = false;
+    const slowTimer = setTimeout(() => { if (!done) setWakingServer(true); }, 3500);
+    fetch(`${getServerOrigin()}/api/ping`)
+      .catch(() => {})
+      .finally(() => { done = true; clearTimeout(slowTimer); setWakingServer(false); });
+    return () => { done = true; clearTimeout(slowTimer); };
+  }, []);
+
+  useEffect(() => {
     const token = localStorage.getItem("pc_access_token");
     if (token) api.getMe().then(setMe).catch(() => api.logoutLocal());
   }, []);
+
+  useEffect(() => {
+    if (!me) return;
+    api.listNotifications(true).then((list) => setUnreadAlerts(Array.isArray(list) ? list.length : 0)).catch(() => {});
+  }, [me]);
 
   // V4 App Lock: fetch status once logged in; if enabled, require unlock immediately
   // (covers "lock immediately when app goes to background" for the case where the
@@ -5378,6 +5462,10 @@ export default function App() {
       if (evt?.seq) setLastSeq(evt.seq);
       setDbEvents((prev) => [...prev.slice(-19), evt]);
     };
+    const onNotifNew = (n) => {
+      setUnreadAlerts((c) => c + 1);
+      pushToast({ title: n?.title || "Notification", body: n?.body || "", onClick: () => setScreen("notifications") });
+    };
     const ALL_SUBS = ["messages", "chats", "statuses", "notifications", "users", "tasks", "notes", "events", "contacts"];
     const onReconnectFlush = () => {
       socket?.emit("db:subscribe", { collections: ALL_SUBS });
@@ -5390,6 +5478,7 @@ export default function App() {
 
     socket?.emit("db:subscribe", { collections: ALL_SUBS });
     socket?.on("db:change", onDbChangeEvt);
+    socket?.on("notification:new", onNotifNew);
     socket?.on("presence:snapshot", onSnapshot);
     socket?.on("presence:update", onPresence);
     socket?.on("devices:online-count", onOnlineDevices);
@@ -5403,6 +5492,7 @@ export default function App() {
     socket?.on("connect", onReconnectFlush);
     return () => {
       socket?.off("db:change", onDbChangeEvt);
+      socket?.off("notification:new", onNotifNew);
       socket?.off("presence:snapshot", onSnapshot);
       socket?.off("presence:update", onPresence);
       socket?.off("devices:online-count", onOnlineDevices);
@@ -5514,7 +5604,16 @@ export default function App() {
     </div>
   );
 
-  if (!me) return <LoginScreen T={T} onLoggedIn={setMe} />;
+  if (!me) return (
+    <>
+      {wakingServer && (
+        <div style={{ position: "fixed", top: 14, left: "50%", transform: "translateX(-50%)", zIndex: 130, background: "#0F172A", color: "#fff", borderRadius: 999, padding: "8px 16px", fontSize: 12, fontWeight: 600, boxShadow: "0 8px 24px rgba(0,0,0,.35)", display: "flex", alignItems: "center", gap: 8 }}>
+          <Loader2 size={14} className="cn-live-dot" /> Waking real-time server (~30s on free hosting)…
+        </div>
+      )}
+      <LoginScreen T={T} onLoggedIn={setMe} />
+    </>
+  );
   if (locked) return <Frame><AppLockScreen T={T} onUnlock={() => setLocked(false)} /></Frame>;
 
   const isHome = screen === "home";
@@ -5524,7 +5623,7 @@ export default function App() {
       <div className="cn-shell">
         <aside className={`cn-sidebar${isHome ? "" : " cn-hide-mobile"}`}>
           <HomeScreen
-            T={T} presence={presence} me={me}
+            T={T} dark={dark} setDark={setDark} unreadAlerts={unreadAlerts} presence={presence} me={me}
             activeChatId={screen === "chat" ? activeChat?.id : null}
             connState={connState} myOnlineDevices={myOnlineDevices}
             onOpenLiveModal={() => setLiveModalOpen(true)}
@@ -5543,7 +5642,7 @@ export default function App() {
               setScreen("statusView");
             }}
             onOpenEvents={() => setScreen("events")}
-            onOpenNotifications={() => setScreen("notifications")}
+            onOpenNotifications={() => { setUnreadAlerts(0); setScreen("notifications"); }}
             onOpenGlobalSearch={() => setScreen("globalsearch")}
             onOpenPayments={() => setScreen("payments")}
             onOpenAssistant={() => setScreen("aiAssistant")}

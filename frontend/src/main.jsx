@@ -3,28 +3,74 @@ import ReactDOM from "react-dom/client";
 import App from "./App.jsx";
 import V8Dashboard from "./v8/V8Dashboard.jsx";
 
+class AppErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, message: "" };
+  }
+  static getDerivedStateFromError(error) {
+    return { hasError: true, message: error?.message || "Unexpected error" };
+  }
+  componentDidCatch(error) {
+    console.error("[Chatnova ErrorBoundary]", error);
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div style={{
+          minHeight: "100dvh", display: "flex", flexDirection: "column",
+          alignItems: "center", justifyContent: "center", padding: 24,
+          background: "#0B141A", color: "#E9EDEF", textAlign: "center",
+          fontFamily: "Inter, system-ui, sans-serif",
+        }}>
+          <div style={{
+            width: 60, height: 60, borderRadius: 18,
+            background: "linear-gradient(135deg, #00A884 0%, #008069 100%)",
+            display: "flex", alignItems: "center", justifyContent: "center",
+            fontSize: 28, marginBottom: 16,
+          }}>⚡</div>
+          <h1 style={{ margin: "0 0 8px", fontSize: 22, fontWeight: 800 }}>Something went wrong</h1>
+          <p style={{ margin: "0 0 18px", fontSize: 13.5, color: "#8696A0", maxWidth: 420 }}>
+            {this.state.message}
+          </p>
+          <button
+            onClick={() => window.location.reload()}
+            style={{
+              background: "linear-gradient(135deg, #00A884 0%, #008069 100%)",
+              color: "#fff", border: "none", borderRadius: 12,
+              padding: "11px 22px", fontWeight: 700, fontSize: 14, cursor: "pointer",
+            }}
+          >
+            Reload Chatnova
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 const isV8 = new URLSearchParams(window.location.search).get("v8") === "1";
 ReactDOM.createRoot(document.getElementById("root")).render(
-  <React.StrictMode>{isV8 ? <V8Dashboard /> : <App />}</React.StrictMode>
+  <React.StrictMode>
+    <AppErrorBoundary>
+      {isV8 ? <V8Dashboard /> : <App />}
+    </AppErrorBoundary>
+  </React.StrictMode>
 );
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", async () => {
     try {
       const reg = await navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`);
-      // Always ask for the newest sw.js on load, so a stuck old worker gets replaced
-      // automatically instead of requiring a manual "Unregister" in DevTools.
       reg.update().catch(() => {});
 
-      // When the new service worker takes control, the page is still running the OLD
-      // JS bundle in memory — reload once (and only once, via sessionStorage guard) so
-      // the fresh code actually loads instead of silently doing nothing.
       let reloading = false;
       navigator.serviceWorker.addEventListener("controllerchange", () => {
         if (reloading) return;
         reloading = true;
         window.location.reload();
       });
-    } catch { /* offline or blocked — app still works without the service worker */ }
+    } catch { /* offline or blocked */ }
   });
 }
