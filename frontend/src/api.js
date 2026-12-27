@@ -221,6 +221,28 @@ export const api = {
   listDbBackups: () => request("/realtime/db/backups"),
   checkpointDbWal: (mode = "PASSIVE") => request("/realtime/db/checkpoint", { method: "POST", body: JSON.stringify({ mode }) }),
   getRealtimeMetrics: () => request("/realtime/metrics"),
+  async exportChatCsv(chatId) {
+    const res = await fetch(`${getBase()}/chats/${chatId}/export?format=csv`, { headers: { ...authHeaders() } });
+    if (!res.ok) throw new Error("Failed to export CSV");
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `chatnova-${chatId.slice(0, 8)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  },
+  async exportCollectionCsv(collection) {
+    const res = await fetch(`${getBase()}/realtime/db/export/${encodeURIComponent(collection)}?format=csv`, { headers: { ...authHeaders() } });
+    if (!res.ok) throw new Error("Failed to export collection CSV");
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `chatnova-${collection}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  },
   getDbStreamUrl: (collections = []) => {
     const token = localStorage.getItem("pc_access_token") || "";
     const qs = new URLSearchParams({ token });

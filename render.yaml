@@ -1,16 +1,12 @@
-# Render Blueprint: one web service runs the API, Socket.IO real-time server, and built frontend.
+# Render Blueprint: free single web service running the API, Socket.IO, SQLite WAL, and built frontend.
 services:
   - type: web
     name: chatnova
     runtime: node
-    plan: starter # persistent disk needs a paid plan; free plan loses data on restart
+    plan: free # upgrade to starter + add a persistent disk below for permanent storage
     buildCommand: npm run build
     startCommand: npm start
     healthCheckPath: /api/health
-    disk:
-      name: chatnova-data
-      mountPath: /opt/render/project/src/backend/data
-      sizeGB: 1
     envVars:
       - key: NODE_ENV
         value: production
@@ -22,7 +18,13 @@ services:
         generateValue: true
       - key: NODE_VERSION
         value: 24
-      - key: RP_ID # set to your final domain, e.g. chatnova.onrender.com
+      - key: RP_ID
         value: chatnova.onrender.com
       - key: RP_ORIGIN
         value: https://chatnova.onrender.com
+# Optional persistent storage (requires paid plan):
+#    plan: starter
+#    disk:
+#      name: chatnova-data
+#      mountPath: /opt/render/project/src/backend/data
+#      sizeGB: 1

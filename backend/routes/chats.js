@@ -11,32 +11,48 @@ import { emitToChatMembers, emitToUser, isUserOnline } from "../realtime/realtim
 const router = Router();
 router.use(requireAuth);
 
+function csvCell(val) {
+  let s = val == null ? "" : String(val);
+  // Neutralize spreadsheet formula injection
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return `"${s.replace(/"/g, '""')}"`;
+}
+
 function chatSummary(chat, userId) {
   const chatMessages = db.data.messages
     .filter((m) => m.chatId === chat.id)
     .sort((a, b) => a.time - b.time);
   const lastMessage = chatMessages[chatMessages.length - 1] || null;
   const unread = chatMessages.filter((m) => m.from !== userId && m.status !== "seen").length;
+  const lastSender = lastMessage ? db.data.users.find((u) => u.id === lastMessage.from) : null;
 
   const base = {
     isSecret: !!chat.isSecret,
     disappearing: chat.disappearing || { enabled: false, durationMs: null },
     pinnedMessageId: chat.pinnedMessageId || null,
     wallpaper: chat.wallpaper || null,
+    createdAt: chat.createdAt || 0,
+    lastMessageSenderName: lastSender?.name || null,
   };
   if (chat.type === "group") {
-    return { id: chat.id, type: "group", name: chat.name, memberCount: chat.members.length, lastMessage, unread, inviteCode: chat.inviteCode || null, ...base };
+    const memberNames = chat.members
+      .map((id) => db.data.users.find((u) => u.id === id)?.name)
+      .filter(Boolean);
+    return { id: chat.id, type: "group", name: chat.name, memberCount: chat.members.length, memberNames, lastMessage, unread, inviteCode: chat.inviteCode || null, ...base };
   }
   const otherId = chat.members.find((m) => m !== userId);
   const otherUser = db.data.users.find((u) => u.id === otherId);
   return { id: chat.id, type: "personal", otherUser, lastMessage, unread, ...base };
 }
 
-// GET /api/chats — excludes hidden chats (V4: Hidden Chats never appear in the normal list)
+// GET /api/chats — excludes hidden chats, sorted newest activity first
 router.get("/", async (req, res) => {
   await db.read();
   const myChats = db.data.chats.filter((c) => c.members.includes(req.userId) && !isHiddenFor(c, req.userId));
-  res.json(myChats.map((c) => chatSummary(c, req.userId)));
+  const summaries = myChats
+    .map((c) => chatSummary(c, req.userId))
+    .sort((a, b) => (b.lastMessage?.time || b.createdAt || 0) - (a.lastMessage?.time || a.createdAt || 0));
+  res.json(summaries);
 });
 
 // POST /api/chats/group  { name, memberIds: [], isSecret? }
@@ -72,6 +88,35 @@ router.get("/:id", async (req, res) => {
   if (!chat || !chat.members.includes(req.userId)) return res.status(404).json({ error: "Chat not found" });
   const members = chat.members.map((id) => db.data.users.find((u) => u.id === id)).filter(Boolean);
   res.json({ ...chatSummary(chat, req.userId), members });
+});
+
+// GET /api/chats/:id/export?format=csv|json — export chat transcript safely
+router.get("/:id/export", async (req, res) => {
+  await db.read();
+  const chat = db.data.chats.find((c) => c.id === req.params.id);
+  if (!chat || !chat.members.includes(req.userId)) return res.status(404).json({ error: "Chat not found" });
+  const usersById = new Map(db.data.users.map((u) => [u.id, u.name]));
+  const messages = db.data.messages.filter((m) => m.chatId === chat.id).sort((a, b) => a.time - b.time);
+  const format = String(req.query.format || "csv").toLowerCase();
+
+  if (format === "json") {
+    res.setHeader("Content-Disposition", `attachment; filename="chatnova-${chat.id.slice(0, 8)}.json"`);
+    return res.json({ chatId: chat.id, name: chat.name || "Chat", exportedAt: new Date().toISOString(), messages });
+  }
+
+  const header = ["id", "timestamp", "sender", "kind", "status", "text"].map(csvCell).join(",");
+  const rows = messages.map((m) => [
+    m.id,
+    new Date(m.time).toISOString(),
+    usersById.get(m.from) || m.from,
+    m.kind || "text",
+    m.status || "sent",
+    chat.isSecret ? "[encrypted]" : (m.text || m.fileUrl || ""),
+  ].map(csvCell).join(","));
+
+  res.setHeader("Content-Type", "text/csv; charset=utf-8");
+  res.setHeader("Content-Disposition", `attachment; filename="chatnova-${chat.id.slice(0, 8)}.csv"`);
+  res.send([header, ...rows].join("\r\n"));
 });
 
 // GET /api/chats/:id/messages

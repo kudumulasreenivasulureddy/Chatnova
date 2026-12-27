@@ -13,7 +13,7 @@ if (fs.existsSync(envPath) && typeof process.loadEnvFile === "function") {
   process.loadEnvFile(envPath);
 }
 
-import { initDB, db, uuid, getDbEngineInfo } from "./db.js";
+import { initDB, db, uuid, getDbEngineInfo, checkpointWal } from "./db.js";
 import { requireAuth } from "./middleware/auth.js";
 import { generalApiLimiter } from "./services/security/rateLimiter.js";
 import { sweepExpiredMessages } from "./services/security/disappearingService.js";
@@ -193,6 +193,11 @@ const paymentExpiryTimer = setInterval(() => {
   sweepExpiredRequests().catch((e) => console.error("[payment request expiry] failed:", e.message));
 }, 5 * 60 * 1000);
 
+// Keep SQLite WAL lean on low-memory cloud instances (e.g. Render 512MB Free tier)
+const walCheckpointTimer = setInterval(() => {
+  try { checkpointWal("PASSIVE"); } catch {}
+}, 10 * 60 * 1000);
+
 /* -----------------------------------------------------------------
    REST routes
 ----------------------------------------------------------------- */
@@ -223,14 +228,28 @@ app.use("/api/arvr", arvrRoutes);
 app.use("/api/contacts", contactsRoutes);
 app.use("/api/statuses", statusRoutes);
 
-// Production: serve the built frontend (frontend/dist) from this same server
+// Production: serve the built frontend (frontend/dist) with proper cache headers
 const FRONTEND_DIST = path.join(__dirname, "..", "frontend", "dist");
 if (fs.existsSync(FRONTEND_DIST)) {
-  app.use(express.static(FRONTEND_DIST));
+  app.use(express.static(FRONTEND_DIST, {
+    setHeaders: (res, filePath) => {
+      if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+        res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+      } else if (/\.(html|webmanifest)$/i.test(filePath) || filePath.endsWith("sw.js")) {
+        res.setHeader("Cache-Control", "no-cache");
+      }
+    },
+  }));
   app.get(/^\/(?!api\/|socket\.io\/|uploads\/).*/, (req, res) => {
+    res.setHeader("Cache-Control", "no-cache");
     res.sendFile(path.join(FRONTEND_DIST, "index.html"));
   });
 }
+
+// Explicit JSON 404 for unknown API routes
+app.use("/api", (req, res) => {
+  res.status(404).json({ error: `API endpoint not found: ${req.method} ${req.originalUrl}` });
+});
 
 app.use((err, req, res, next) => {
   logger.error("unhandled_request_error", { error: err?.message, path: req.path, method: req.method });
@@ -243,6 +262,8 @@ async function shutdown(signal) {
   clearInterval(disappearingTimer);
   clearInterval(remindersTimer);
   clearInterval(paymentExpiryTimer);
+  clearInterval(walCheckpointTimer);
+  try { checkpointWal("TRUNCATE"); } catch {}
   await gracefulShutdownRealtime().catch(() => {});
   server.close(() => {
     console.log("[server] closed cleanly");

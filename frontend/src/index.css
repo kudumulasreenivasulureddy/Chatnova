@@ -1,21 +1,94 @@
-* { box-sizing: border-box; }
-html, body, #root { height: 100%; margin: 0; }
-body {
-  font-family: Inter, system-ui, -apple-system, sans-serif;
-  background: #DDD8D0;
+:root {
+  --cn-accent: #00a884;
+  --cn-accent-dark: #008069;
+  --cn-accent-soft: rgba(0, 168, 132, 0.12);
+  --cn-violet: #6c5ce7;
+  --cn-danger: #ef4444;
+  --cn-warn: #d97706;
+  --cn-radius: 14px;
+  --cn-sidebar-w: 380px;
 }
-button { font-family: inherit; cursor: pointer; border: none; background: none; }
-input { font-family: inherit; }
-::-webkit-scrollbar { width: 0; height: 0; }
 
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  height: 100dvh;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+body {
+  font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  background: #e9edef;
+  color: #111b21;
+}
+
+button {
+  font-family: inherit;
+  cursor: pointer;
+  border: none;
+  background: none;
+  color: inherit;
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.1s ease, opacity 0.15s ease;
+}
+
+button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+input,
+textarea {
+  font-family: inherit;
+}
+
+input:focus,
+textarea:focus {
+  outline: none;
+}
+
+/* Crisp thin scrollbars (usable on desktop, unobtrusive everywhere) */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(102, 119, 129, 0.28);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(102, 119, 129, 0.48);
+}
+
+/* Animations */
 @keyframes cn-pulse {
   0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.45; transform: scale(0.92); }
+  50% { opacity: 0.45; transform: scale(0.9); }
 }
 
 @keyframes cn-slide-down {
-  from { opacity: 0; transform: translate(-50%, -12px); }
+  from { opacity: 0; transform: translate(-50%, -14px); }
   to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+@keyframes cn-fade-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 .cn-live-dot {
@@ -23,5 +96,202 @@ input { font-family: inherit; }
 }
 
 .cn-toast {
-  animation: cn-slide-down 0.2s ease-out;
+  animation: cn-slide-down 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Desktop split-pane shell (WhatsApp Web / Telegram Desktop style) */
+.cn-shell {
+  display: flex;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  position: relative;
+}
+
+.cn-sidebar {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 2;
+}
+
+.cn-main {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+/* On desktop: two-column split pane */
+@media (min-width: 860px) {
+  .cn-sidebar {
+    width: var(--cn-sidebar-w);
+    border-right: 1px solid var(--cn-border, #e2e8f0);
+  }
+  .cn-sidebar.cn-hide-desktop {
+    display: flex;
+  }
+  .cn-main.cn-hide-mobile {
+    display: flex;
+  }
+}
+
+/* On mobile: single full-screen pane */
+@media (max-width: 859px) {
+  .cn-sidebar.cn-hide-mobile {
+    display: none;
+  }
+  .cn-main.cn-hide-mobile {
+    display: none;
+  }
+  .cn-back-mobile-only {
+    display: inline-flex !important;
+  }
+}
+
+.cn-back-mobile-only {
+  display: inline-flex;
+}
+
+/* Icon button with clean circular hover fill */
+.cn-icon-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.cn-icon-btn:hover {
+  background: rgba(128, 144, 155, 0.14);
+}
+
+/* Chat list rows */
+.cn-chat-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 16px;
+  text-align: left;
+  border-radius: 12px;
+  margin: 2px 8px;
+  width: calc(100% - 16px);
+}
+.cn-chat-row:hover {
+  background: rgba(128, 144, 155, 0.1);
+}
+.cn-chat-row.active {
+  background: rgba(0, 168, 132, 0.14);
+}
+
+/* Quick-access horizontal strip chips */
+.cn-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  border: 1px solid transparent;
+}
+.cn-chip:hover {
+  filter: brightness(0.96);
+}
+
+/* Subtle chat wallpaper texture */
+.cn-chat-canvas-light {
+  background-color: #efeae2;
+  background-image: radial-gradient(rgba(17, 27, 33, 0.045) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.cn-chat-canvas-dark {
+  background-color: #0b141a;
+  background-image: radial-gradient(rgba(233, 237, 239, 0.04) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+/* Message bubble wrapper (keeps readable max line width on huge monitors) */
+.cn-msg-row {
+  display: flex;
+  margin-bottom: 8px;
+  animation: cn-fade-in 0.14s ease-out;
+}
+.cn-msg-bubble-wrap {
+  max-width: min(74%, 560px);
+  min-width: 84px;
+}
+
+/* Ambient Login Page */
+.cn-login-bg {
+  min-height: 100vh;
+  min-height: 100dvh;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background:
+    radial-gradient(circle at 18% 18%, rgba(0, 168, 132, 0.22), transparent 40%),
+    radial-gradient(circle at 82% 80%, rgba(108, 92, 231, 0.22), transparent 42%),
+    linear-gradient(135deg, #0b141a 0%, #111f28 50%, #0d1b22 100%);
+}
+
+.cn-login-card {
+  width: 100%;
+  max-width: 440px;
+  border-radius: 24px;
+  padding: 32px 28px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.38);
+  animation: cn-fade-in 0.28s ease-out;
+}
+
+.cn-input-focus:focus-within {
+  border-color: var(--cn-accent) !important;
+  box-shadow: 0 0 0 3px rgba(0, 168, 132, 0.15);
+}
+
+/* Desktop right-pane welcome hero */
+.cn-welcome {
+  flex: 1;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 24px;
+  text-align: center;
+}
+
+.cn-date-pill {
+  display: inline-block;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+/* Sub-screen container keeps readable width inside desktop right/left panes */
+.cn-panel-scroll {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+/* Mobile-friendly bottom safe area */
+.cn-composer {
+  padding-bottom: max(10px, env(safe-area-inset-bottom));
 }

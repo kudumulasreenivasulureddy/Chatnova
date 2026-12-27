@@ -298,6 +298,57 @@ router.post("/db/checkpoint", (req, res) => {
   }
 });
 
+// GET /api/realtime/db/export/:collection?format=csv|json — Authorized CSV/JSON export
+router.get("/db/export/:collection", async (req, res) => {
+  const { collection } = req.params;
+  if (!REALTIME_COLLECTIONS.includes(collection)) {
+    return res.status(400).json({ error: `Collection not exportable: ${collection}` });
+  }
+  const ctx = await getUserContext(req.userId);
+  const ownerScoped = ["notifications", "tasks", "notes", "contacts"].includes(collection);
+  const rows = queryIndexedCollection({
+    collection,
+    ownerId: ownerScoped ? req.userId : null,
+    limit: 200,
+    offset: 0,
+  }) || [];
+
+  const items = rows.filter((item) => canUserAccessRecord(req.userId, {
+    collection,
+    ownerId: item.userId || item.ownerId || item.from || item.creatorId || null,
+    chatId: collection === "chats" ? item.id : (item.chatId || null),
+    data: item,
+    op: "select",
+  }, ctx)).map((u) => {
+    if (collection === "users") {
+      const { appLock, twoFactor, webauthnCredentials, ...safe } = u;
+      return safe;
+    }
+    const { _meta, ...clean } = u;
+    return clean;
+  });
+
+  if (String(req.query.format || "csv").toLowerCase() === "json") {
+    res.setHeader("Content-Disposition", `attachment; filename="chatnova-${collection}.json"`);
+    return res.json({ collection, count: items.length, exportedAt: new Date().toISOString(), items });
+  }
+
+  const keys = Array.from(new Set(items.flatMap((row) => Object.keys(row || {})))).slice(0, 20);
+  const esc = (v) => {
+    let s = v == null ? "" : (typeof v === "object" ? JSON.stringify(v) : String(v));
+    if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+    return `"${s.replace(/"/g, '""')}"`;
+  };
+  const csv = [
+    keys.map(esc).join(","),
+    ...items.map((r) => keys.map((k) => esc(r[k])).join(",")),
+  ].join("\r\n");
+
+  res.setHeader("Content-Type", "text/csv; charset=utf-8");
+  res.setHeader("Content-Disposition", `attachment; filename="chatnova-${collection}.csv"`);
+  res.send(csv);
+});
+
 // GET /api/realtime/metrics — Runtime, memory, Socket.IO, and DB throughput metrics
 router.get("/metrics", (req, res) => {
   const mem = process.memoryUsage();

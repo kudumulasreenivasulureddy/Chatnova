@@ -11,7 +11,7 @@ import {
   CheckCircle2, XCircle, Loader2, Filter, IndianRupee, Users2, RefreshCw,
   ListTodo, StickyNote, ShieldQuestion, Activity, Gauge, FileSearch, Plane,
   PartyPopper, Tag, BookOpen, Trash, ToggleLeft, ToggleRight, Info,
-  MapPin, Forward, Pin, Link2, Sticker, BarChart3, Wifi, WifiOff, Copy,
+  MapPin, Forward, Pin, Link2, Sticker, BarChart3, Wifi, WifiOff, Copy, Download,
 } from "lucide-react";
 import QRCode from "qrcode";
 import jsQR from "jsqr";
@@ -26,9 +26,9 @@ import { getOrCreateKeypair, encryptForChat, decryptFromChat, isSecretChatSuppor
 /* ---------------- Theme ---------------- */
 const themes = {
   light: {
-    bg: "#EEF1F4", card: "#FFFFFF", border: "#E9E9E9", text: "#111B21",
-    textMuted: "#667781", textFaint: "#8696A0", bubbleMe: "#DCE4EA", bubbleThem: "#FFFFFF",
-    navBg: "#FFFFFF", appBg: "#DDD8D0",
+    bg: "#F0F2F5", card: "#FFFFFF", border: "#E4E8EC", text: "#111B21",
+    textMuted: "#54656F", textFaint: "#8696A0", bubbleMe: "#D9FDD3", bubbleThem: "#FFFFFF",
+    navBg: "#FFFFFF", appBg: "#EFEAE2",
   },
   dark: {
     bg: "#0B141A", card: "#111B21", border: "#222E35", text: "#E9EDEF",
@@ -36,9 +36,9 @@ const themes = {
     navBg: "#111B21", appBg: "#080F13",
   },
 };
-const green = "#263743"; // primary accent (kept the name "green" internally so every existing usage site below updates automatically)
-const brandGradient = "linear-gradient(135deg, #263743 0%, #3E5769 100%)"; // #263743 as the base app color, lightened toward the highlight for depth
-const violet = "#7C6FE0";
+const green = "#00A884";
+const brandGradient = "linear-gradient(135deg, #00A884 0%, #008069 100%)";
+const violet = "#6C5CE7";
 const EMOJIS = ["😂", "❤️", "🔥", "👍", "🎉", "😍", "😮", "🙏", "🥳", "😴", "💯", "🤝", "😅", "🤔", "👏", "😢"];
 const STICKERS = ["🎉", "😂", "❤️", "👍", "🔥", "🥳", "😍", "🙌", "😎", "🤝", "🎂", "☕", "🌸", "🐶", "🐱", "⚽"];
 
@@ -109,6 +109,64 @@ function initials(name = "") {
 }
 function timeStr(ts) {
   return new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+function formatListTime(ts) {
+  if (!ts) return "";
+  const d = new Date(ts);
+  const now = new Date();
+  const sameDay = d.toDateString() === now.toDateString();
+  if (sameDay) return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const y = new Date(now);
+  y.setDate(now.getDate() - 1);
+  if (d.toDateString() === y.toDateString()) return "Yesterday";
+  return d.toLocaleDateString([], { month: "short", day: "numeric" });
+}
+function formatDateDivider(ts) {
+  const d = new Date(ts);
+  const now = new Date();
+  if (d.toDateString() === now.toDateString()) return "Today";
+  const y = new Date(now);
+  y.setDate(now.getDate() - 1);
+  if (d.toDateString() === y.toDateString()) return "Yesterday";
+  return d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric", year: d.getFullYear() !== now.getFullYear() ? "numeric" : undefined });
+}
+function WelcomePane({ T, me, onOpenCreateGroup, onOpenContacts, onOpenAI, connState, onOpenLiveModal }) {
+  return (
+    <div className="cn-welcome" style={{ background: T.bg }}>
+      <div style={{
+        width: 76, height: 76, borderRadius: 24, background: brandGradient,
+        display: "flex", alignItems: "center", justifyContent: "center",
+        boxShadow: "0 16px 40px rgba(0,168,132,0.28)", marginBottom: 20,
+      }}>
+        <MessageSquare size={36} color="#fff" />
+      </div>
+      <h2 style={{ margin: "0 0 8px", fontSize: 26, fontWeight: 800, color: T.text, letterSpacing: -0.5 }}>
+        Welcome back, {me?.name || "Friend"}
+      </h2>
+      <p style={{ margin: "0 0 24px", maxWidth: 420, fontSize: 14, lineHeight: 1.6, color: T.textMuted }}>
+        Select a conversation from the left sidebar to start chatting in real time with delivery ticks, typing indicators, HD WebRTC calls, and end-to-end encrypted Secret Chats.
+      </p>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 10, justifyContent: "center", marginBottom: 26 }}>
+        <button onClick={onOpenCreateGroup} style={{ display: "inline-flex", alignItems: "center", gap: 7, background: brandGradient, color: "#fff", borderRadius: 12, padding: "11px 18px", fontSize: 13.5, fontWeight: 700, boxShadow: "0 6px 18px rgba(0,168,132,0.25)" }}>
+          <Plus size={16} /> New Group
+        </button>
+        <button onClick={onOpenContacts} style={{ display: "inline-flex", alignItems: "center", gap: 7, background: T.card, color: T.text, border: `1px solid ${T.border}`, borderRadius: 12, padding: "11px 18px", fontSize: 13.5, fontWeight: 600 }}>
+          <Users size={16} /> Contacts
+        </button>
+        <button onClick={onOpenAI} style={{ display: "inline-flex", alignItems: "center", gap: 7, background: T.card, color: T.text, border: `1px solid ${T.border}`, borderRadius: 12, padding: "11px 18px", fontSize: 13.5, fontWeight: 600 }}>
+          <Sparkles size={16} color={violet} /> AI Assistant
+        </button>
+      </div>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 12, color: T.textFaint }}>
+        <Lock size={13} color={green} />
+        <span>Real-time WebSocket + SQLite WAL CDC sync</span>
+        <span>·</span>
+        <button onClick={onOpenLiveModal} style={{ color: green, fontWeight: 700 }}>
+          {connState?.status === "connected" ? `Live${connState.latencyMs != null ? ` (${connState.latencyMs}ms)` : ""}` : "Server status"}
+        </button>
+      </div>
+    </div>
+  );
 }
 function formatLastSeen(ts) {
   if (!ts) return "offline";
@@ -317,10 +375,13 @@ function LiveStatusModal({ T, open, onClose, connState, onlineCount, myOnlineDev
 
             <div style={{ display: "flex", gap: 6, marginBottom: 8 }}>
               <button onClick={runSnapshot} disabled={backupBusy} style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 6, background: T.bg, border: `1px solid ${T.border}`, color: T.text, borderRadius: 11, padding: 9, fontSize: 11.5, fontWeight: 700 }}>
-                <Cloud size={13} /> {backupBusy ? "Working…" : "Snapshot Backup"}
+                <Cloud size={13} /> {backupBusy ? "Working…" : "Snapshot"}
               </button>
               <button onClick={runCheckpoint} disabled={backupBusy} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, background: T.bg, border: `1px solid ${T.border}`, color: T.text, borderRadius: 11, padding: "9px 11px", fontSize: 11.5, fontWeight: 700 }}>
                 <RefreshCw size={13} /> Flush WAL
+              </button>
+              <button onClick={() => api.exportCollectionCsv("messages").catch(() => {})} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, background: T.bg, border: `1px solid ${T.border}`, color: T.text, borderRadius: 11, padding: "9px 11px", fontSize: 11.5, fontWeight: 700 }} title="Export messages as CSV">
+                <Download size={13} /> CSV
               </button>
             </div>
             {backupMsg && <p style={{ margin: "0 0 10px", fontSize: 11, color: "#16A34A", textAlign: "center" }}>{backupMsg}</p>}
@@ -444,92 +505,116 @@ function LoginScreen({ T, onLoggedIn }) {
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%", justifyContent: "center", padding: "0 28px", background: T.card }}>
-      <h1 style={{ fontSize: 23, fontWeight: 700, marginTop: 16, marginBottom: 6, color: T.text, letterSpacing: -0.3 }}>
-        {step === "phone" ? "Verify your phone number" : "Enter the code"}
-      </h1>
-      <p style={{ fontSize: 13, color: T.textMuted, marginTop: 0, lineHeight: 1.5 }}>
-        {step === "phone"
-          ? "Chatnova will send an SMS to verify your number. Demo OTP is always 1234 — check the backend terminal."
-          : `We sent a code to ${country.dial} ${phone}`}
-      </p>
-      {step === "phone" ? (
-        <>
-          <div style={{ position: "relative", marginTop: 22 }}>
-            <button onClick={() => setCountryOpen((v) => !v)} style={{
-              display: "flex", alignItems: "center", gap: 8, width: "100%", border: `1px solid ${T.border}`,
-              borderRadius: 14, padding: "12px 14px", marginBottom: 8, background: T.bg,
-            }}>
-              <span style={{ fontSize: 18 }}>{country.flag}</span>
-              <span style={{ flex: 1, textAlign: "left", fontSize: 13.5, fontWeight: 600, color: T.text }}>{country.name}</span>
-              <span style={{ fontSize: 13.5, fontWeight: 600, color: T.textMuted }}>{country.dial}</span>
-              <ChevronRight size={14} color={T.textMuted} style={{ transform: countryOpen ? "rotate(90deg)" : "rotate(0deg)", transition: "transform .15s" }} />
-            </button>
-            {countryOpen && (
-              <div style={{ position: "absolute", top: "100%", left: 0, right: 0, zIndex: 10, background: T.card, border: `1px solid ${T.border}`, borderRadius: 14, boxShadow: "0 8px 24px rgba(0,0,0,.12)", overflow: "hidden" }}>
-                {COUNTRIES.map((c) => (
-                  <button key={c.dial} onClick={() => { setCountry(c); setCountryOpen(false); }} style={{
-                    display: "flex", alignItems: "center", gap: 10, width: "100%", padding: "11px 14px",
-                    background: country.dial === c.dial ? T.bg : "transparent",
-                  }}>
-                    <span style={{ fontSize: 17 }}>{c.flag}</span>
-                    <span style={{ flex: 1, textAlign: "left", fontSize: 13, color: T.text }}>{c.name}</span>
-                    <span style={{ fontSize: 12.5, color: T.textMuted }}>{c.dial}</span>
-                  </button>
-                ))}
-              </div>
-            )}
+    <div className="cn-login-bg">
+      <div className="cn-login-card" style={{ background: T.card, border: `1px solid ${T.border}` }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 18 }}>
+          <div style={{ width: 48, height: 48, borderRadius: 16, background: brandGradient, display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 10px 24px rgba(0,168,132,0.32)" }}>
+            <MessageSquare size={24} color="#fff" />
           </div>
-
-          <div style={{ display: "flex", alignItems: "center", gap: 8, border: `1px solid ${T.border}`, borderRadius: 14, padding: "12px 14px" }}>
-            <span style={{ fontWeight: 600, color: T.textMuted, fontSize: 15 }}>{country.dial}</span>
-            <div style={{ width: 1, height: 18, background: T.border }} />
-            <input value={phone} onChange={(e) => setPhone(e.target.value.replace(/\D/g, "").slice(0, 10))}
-              placeholder="98765 43210" style={{ border: "none", outline: "none", flex: 1, fontSize: 15, fontWeight: 600, background: "transparent", color: T.text }} />
-          </div>
-          {country.dial !== "+91" && (
-            <p style={{ fontSize: 11, color: "#E0708A", marginTop: 8, lineHeight: 1.4 }}>
-              This demo build only verifies India (+91) numbers end-to-end right now — pick India above to continue.
-            </p>
-          )}
-          <button onClick={sendOtp} disabled={phone.length < 10 || busy || country.dial !== "+91"}
-            style={{ marginTop: 18, background: (phone.length < 10 || country.dial !== "+91") ? T.border : brandGradient, color: "#fff", borderRadius: 14, padding: 14, fontWeight: 700, fontSize: 14 }}>
-            {busy ? "Sending…" : "Next"}
-          </button>
-        </>
-      ) : (
-        <>
-          <input value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 4))} placeholder="1234"
-            style={{ marginTop: 20, textAlign: "center", fontSize: 22, letterSpacing: 8, border: `1.5px solid ${T.border}`, borderRadius: 14, padding: 14, background: "transparent", color: T.text }} />
-          <button onClick={verify} disabled={code.length < 4 || busy}
-            style={{ marginTop: 14, background: brandGradient, color: "#fff", borderRadius: 14, padding: 14, fontWeight: 700, fontSize: 14 }}>
-            {busy ? "Verifying…" : "Verify"}
-          </button>
-        </>
-      )}
-      {error && <p style={{ color: "#E0708A", fontSize: 12, marginTop: 10 }}>{error}</p>}
-
-      <div style={{ marginTop: 22, paddingTop: 14, borderTop: `1px solid ${T.border}` }}>
-        {!serverOpen ? (
-          <button onClick={() => setServerOpen(true)} style={{ fontSize: 11.5, color: T.textMuted, fontWeight: 600 }}>
-            {serverUrl ? `Server: ${serverUrl}` : "Connect to remote real-time server"}
-          </button>
-        ) : (
           <div>
-            <p style={{ margin: "0 0 6px", fontSize: 11.5, fontWeight: 700, color: T.text }}>Real-Time Backend Server URL</p>
-            <input
-              value={serverUrl}
-              onChange={(e) => saveServer(e.target.value)}
-              placeholder="https://your-chatnova-server.onrender.com"
-              style={{ width: "100%", border: `1px solid ${T.border}`, borderRadius: 10, padding: "9px 11px", fontSize: 12, background: T.bg, color: T.text }}
-            />
-            <p style={{ margin: "5px 0 0", fontSize: 10.5, color: T.textFaint }}>
-              {isHostedStatic
-                ? "GitHub Pages hosts the live UI. Enter your Render, Railway, or Codespaces backend URL to enable live login & chat."
-                : "Leave blank when using the same server that hosts this app."}
-            </p>
+            <p style={{ margin: 0, fontSize: 20, fontWeight: 800, color: T.text, letterSpacing: -0.4 }}>Chatnova</p>
+            <p style={{ margin: 0, fontSize: 11.5, fontWeight: 600, color: green }}>Real-Time Messaging · Calls · AI</p>
           </div>
+        </div>
+
+        <h1 style={{ fontSize: 22, fontWeight: 800, margin: "0 0 6px", color: T.text, letterSpacing: -0.4 }}>
+          {step === "phone" ? "Sign in with your phone" : "Enter verification code"}
+        </h1>
+        <p style={{ fontSize: 13.5, color: T.textMuted, marginTop: 0, lineHeight: 1.55 }}>
+          {step === "phone"
+            ? "Connect instantly across phones and laptops. Demo OTP is always 1234."
+            : `Enter the 4-digit code sent to ${country.dial} ${phone} (demo: 1234)`}
+        </p>
+
+        {step === "phone" ? (
+          <>
+            <div style={{ position: "relative", marginTop: 20 }}>
+              <button onClick={() => setCountryOpen((v) => !v)} style={{
+                display: "flex", alignItems: "center", gap: 8, width: "100%", border: `1px solid ${T.border}`,
+                borderRadius: 14, padding: "12px 14px", marginBottom: 10, background: T.bg,
+              }}>
+                <span style={{ fontSize: 18 }}>{country.flag}</span>
+                <span style={{ flex: 1, textAlign: "left", fontSize: 13.5, fontWeight: 600, color: T.text }}>{country.name}</span>
+                <span style={{ fontSize: 13.5, fontWeight: 600, color: T.textMuted }}>{country.dial}</span>
+                <ChevronRight size={14} color={T.textMuted} style={{ transform: countryOpen ? "rotate(90deg)" : "rotate(0deg)", transition: "transform .15s" }} />
+              </button>
+              {countryOpen && (
+                <div style={{ position: "absolute", top: "100%", left: 0, right: 0, zIndex: 20, background: T.card, border: `1px solid ${T.border}`, borderRadius: 14, boxShadow: "0 12px 32px rgba(0,0,0,.18)", overflow: "hidden" }}>
+                  {COUNTRIES.map((c) => (
+                    <button key={c.dial} onClick={() => { setCountry(c); setCountryOpen(false); }} style={{
+                      display: "flex", alignItems: "center", gap: 10, width: "100%", padding: "11px 14px",
+                      background: country.dial === c.dial ? T.bg : "transparent",
+                    }}>
+                      <span style={{ fontSize: 17 }}>{c.flag}</span>
+                      <span style={{ flex: 1, textAlign: "left", fontSize: 13, color: T.text }}>{c.name}</span>
+                      <span style={{ fontSize: 12.5, color: T.textMuted }}>{c.dial}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="cn-input-focus" style={{ display: "flex", alignItems: "center", gap: 10, border: `1.5px solid ${T.border}`, borderRadius: 14, padding: "12px 14px", background: T.bg }}>
+              <span style={{ fontWeight: 700, color: T.textMuted, fontSize: 15 }}>{country.dial}</span>
+              <div style={{ width: 1, height: 18, background: T.border }} />
+              <input value={phone} onChange={(e) => setPhone(e.target.value.replace(/\D/g, "").slice(0, 10))}
+                onKeyDown={(e) => e.key === "Enter" && phone.length >= 10 && country.dial === "+91" && sendOtp()}
+                placeholder="98765 43210" style={{ border: "none", outline: "none", flex: 1, fontSize: 15.5, fontWeight: 600, background: "transparent", color: T.text }} />
+            </div>
+            {country.dial !== "+91" && (
+              <p style={{ fontSize: 11.5, color: "#EF4444", marginTop: 8, lineHeight: 1.4 }}>
+                This demo build verifies India (+91) numbers end-to-end — choose India above to continue.
+              </p>
+            )}
+            <button onClick={sendOtp} disabled={phone.length < 10 || busy || country.dial !== "+91"}
+              style={{ marginTop: 18, width: "100%", background: (phone.length < 10 || country.dial !== "+91") ? T.border : brandGradient, color: "#fff", borderRadius: 14, padding: 14, fontWeight: 700, fontSize: 14.5, boxShadow: (phone.length < 10 || country.dial !== "+91") ? "none" : "0 8px 20px rgba(0,168,132,0.28)" }}>
+              {busy ? "Sending code…" : "Continue"}
+            </button>
+          </>
+        ) : (
+          <>
+            <input value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 4))} placeholder="1234"
+              onKeyDown={(e) => e.key === "Enter" && code.length >= 4 && verify()}
+              style={{ marginTop: 20, width: "100%", textAlign: "center", fontSize: 26, fontWeight: 700, letterSpacing: 12, border: `1.5px solid ${T.border}`, borderRadius: 14, padding: 14, background: T.bg, color: T.text }} />
+            <div style={{ display: "flex", gap: 10, marginTop: 14 }}>
+              <button onClick={() => { setStep("phone"); setCode(""); setError(""); }} style={{ background: T.bg, color: T.text, borderRadius: 14, padding: "14px 16px", fontWeight: 600, fontSize: 13.5 }}>Back</button>
+              <button onClick={verify} disabled={code.length < 4 || busy}
+                style={{ flex: 1, background: brandGradient, color: "#fff", borderRadius: 14, padding: 14, fontWeight: 700, fontSize: 14.5, boxShadow: "0 8px 20px rgba(0,168,132,0.28)" }}>
+                {busy ? "Verifying…" : "Verify & Sign In"}
+              </button>
+            </div>
+          </>
         )}
+        {error && <p style={{ color: "#EF4444", fontSize: 12.5, marginTop: 10, fontWeight: 500 }}>{error}</p>}
+
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 18 }}>
+          {["WebSocket Live", "SQLite WAL", "E2EE Chats", "HD Calls"].map((tag) => (
+            <span key={tag} style={{ fontSize: 10.5, fontWeight: 600, color: T.textMuted, background: T.bg, borderRadius: 999, padding: "4px 9px" }}>{tag}</span>
+          ))}
+        </div>
+
+        <div style={{ marginTop: 18, paddingTop: 14, borderTop: `1px solid ${T.border}` }}>
+          {!serverOpen ? (
+            <button onClick={() => setServerOpen(true)} style={{ fontSize: 11.5, color: T.textMuted, fontWeight: 600 }}>
+              {serverUrl ? `Server: ${serverUrl}` : "Connect to remote real-time server"}
+            </button>
+          ) : (
+            <div>
+              <p style={{ margin: "0 0 6px", fontSize: 11.5, fontWeight: 700, color: T.text }}>Real-Time Backend Server URL</p>
+              <input
+                value={serverUrl}
+                onChange={(e) => saveServer(e.target.value)}
+                placeholder="https://your-chatnova-server.onrender.com"
+                style={{ width: "100%", border: `1px solid ${T.border}`, borderRadius: 10, padding: "9px 11px", fontSize: 12, background: T.bg, color: T.text }}
+              />
+              <p style={{ margin: "5px 0 0", fontSize: 10.5, color: T.textFaint }}>
+                {isHostedStatic
+                  ? "GitHub Pages hosts the live UI. Enter your Render, Railway, or Codespaces backend URL to enable live login & chat."
+                  : "Leave blank when using the same server that hosts this app."}
+              </p>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -877,7 +962,7 @@ function StatusViewerScreen({ T, userId, isMine, onBack, onDeleted }) {
 }
 
 /* ---------------- Home ---------------- */
-function HomeScreen({ T, presence, connState, myOnlineDevices, onOpenLiveModal, onOpenChat, onOpenAI, onOpenProfile, onOpenCreateGroup, onOpenVoice, me,
+function HomeScreen({ T, presence, connState, myOnlineDevices, activeChatId, onOpenLiveModal, onOpenChat, onOpenAI, onOpenProfile, onOpenCreateGroup, onOpenVoice, me,
   onOpenCommunities, onOpenChannels, onOpenBusiness, onOpenEvents, onOpenNotifications, onOpenGlobalSearch, onOpenPayments,
   onOpenAssistant, onOpenTasks, onOpenNotes, onOpenContacts, onOpenStatus }) {
   const [chats, setChats] = useState([]);
@@ -887,6 +972,8 @@ function HomeScreen({ T, presence, connState, myOnlineDevices, onOpenLiveModal, 
   const [menuFor, setMenuFor] = useState(null);
   const [chatFilter, setChatFilter] = useState("all");
   const [typingByChat, setTypingByChat] = useState({}); // chatId -> Set<userId>
+  const activeChatIdRef = useRef(activeChatId);
+  useEffect(() => { activeChatIdRef.current = activeChatId; }, [activeChatId]);
 
   const refresh = useCallback(() => { api.getChats().then(setChats).catch(() => {}).finally(() => setLoading(false)); }, []);
   useEffect(() => { refresh(); }, [refresh]);
@@ -904,7 +991,7 @@ function HomeScreen({ T, presence, connState, myOnlineDevices, onOpenLiveModal, 
         const updated = {
           ...target,
           lastMessage: msg,
-          unread: !isDuplicate && msg.from !== me?.id ? (target.unread || 0) + 1 : (target.unread || 0),
+          unread: (!isDuplicate && msg.from !== me?.id && msg.chatId !== activeChatIdRef.current) ? (target.unread || 0) + 1 : (msg.chatId === activeChatIdRef.current ? 0 : (target.unread || 0)),
         };
         const rest = prev.filter((_, i) => i !== idx);
         return [updated, ...rest];
@@ -974,6 +1061,11 @@ function HomeScreen({ T, presence, connState, myOnlineDevices, onOpenLiveModal, 
     };
   }, [me?.id, refresh]);
 
+  useEffect(() => {
+    if (!activeChatId) return;
+    setChats((prev) => prev.map((c) => (c.id === activeChatId && c.unread > 0 ? { ...c, unread: 0 } : c)));
+  }, [activeChatId]);
+
   const hideChat = async (chatId) => { await api.hideChat(chatId); setMenuFor(null); refresh(); };
 
   useEffect(() => {
@@ -992,51 +1084,46 @@ function HomeScreen({ T, presence, connState, myOnlineDevices, onOpenLiveModal, 
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
-      <div style={{ padding: "12px 16px", borderBottom: `1px solid ${T.border}` }}>
+      <div style={{ padding: "14px 16px 12px", borderBottom: `1px solid ${T.border}` }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-            <h1 style={{ fontSize: 21, fontWeight: 700, margin: 0, color: T.text }}>Chatnova</h1>
+          <div style={{ display: "flex", alignItems: "center", gap: 9, minWidth: 0 }}>
+            <div style={{ width: 32, height: 32, borderRadius: 10, background: brandGradient, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+              <MessageSquare size={17} color="#fff" />
+            </div>
+            <h1 style={{ fontSize: 19, fontWeight: 800, margin: 0, color: T.text, letterSpacing: -0.3 }}>Chatnova</h1>
             {connState && <LiveStatusPill T={T} connState={connState} myOnlineDevices={myOnlineDevices} onClick={onOpenLiveModal} />}
           </div>
-          <div style={{ display: "flex", gap: 14, alignItems: "center" }}>
-            <button onClick={onOpenVoice}><Mic size={19} color={T.textMuted} /></button>
-            <button onClick={onOpenCreateGroup}><Plus size={19} color={T.textMuted} /></button>
-            <button onClick={onOpenProfile}><Avatar name={me?.name || "?"} size={30} color={me?.avatarColor} /></button>
+          <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
+            <button className="cn-icon-btn" title="Voice assistant" onClick={onOpenVoice}><Mic size={18} color={T.textMuted} /></button>
+            <button className="cn-icon-btn" title="New group" onClick={onOpenCreateGroup}><Plus size={19} color={T.textMuted} /></button>
+            <button title="Profile & settings" onClick={onOpenProfile} style={{ marginLeft: 4 }}><Avatar name={me?.name || "?"} size={32} color={me?.avatarColor} avatarUrl={me?.avatarUrl} /></button>
           </div>
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10, background: T.bg, borderRadius: 20, padding: "8px 12px" }}>
-          <Search size={16} color={T.textMuted} />
-          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search chats"
+        <div className="cn-input-focus" style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 12, background: T.bg, border: `1px solid transparent`, borderRadius: 12, padding: "8px 12px" }}>
+          <Search size={15} color={T.textMuted} />
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search chats or messages…"
             style={{ border: "none", outline: "none", background: "transparent", flex: 1, fontSize: 13.5, color: T.text }} />
+          {query && <button onClick={() => setQuery("")}><X size={14} color={T.textMuted} /></button>}
         </div>
       </div>
 
-      <button onClick={onOpenAI} style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 16px", borderBottom: `1px solid ${T.border}` }}>
-        <div style={{ width: 40, height: 40, borderRadius: "50%", background: violet, display: "flex", alignItems: "center", justifyContent: "center" }}>
-          <Bot size={18} color="#fff" />
-        </div>
-        <span style={{ fontWeight: 700, fontSize: 13.5, color: T.text }}>AI Assistant</span>
-      </button>
-
-      <div style={{ display: "flex", gap: 8, padding: "10px 16px", borderBottom: `1px solid ${T.border}`, overflowX: "auto" }}>
+      <div style={{ display: "flex", gap: 6, padding: "10px 14px", borderBottom: `1px solid ${T.border}`, overflowX: "auto" }}>
         {[
-          { icon: Users, label: "Contacts", onClick: onOpenContacts, color: "#FF5E8A" },
-          { icon: Layers, label: "Communities", onClick: onOpenCommunities, color: "#7F77DD" },
-          { icon: Megaphone, label: "Channels", onClick: onOpenChannels, color: "#D85A30" },
-          { icon: Store, label: "Business", onClick: onOpenBusiness, color: "#1D9E75" },
-          { icon: CalendarDays, label: "Events", onClick: onOpenEvents, color: "#D4537E" },
-          { icon: Bell, label: "Alerts", onClick: onOpenNotifications, color: "#BA7517" },
-          { icon: Search, label: "Search all", onClick: onOpenGlobalSearch, color: "#378ADD" },
-          { icon: Wallet, label: "Payments", onClick: onOpenPayments, color: "#639922" },
-          { icon: Sparkles, label: "AI Assistant", onClick: onOpenAssistant, color: "#7F77DD" },
-          { icon: ListTodo, label: "Tasks", onClick: onOpenTasks, color: "#378ADD" },
-          { icon: StickyNote, label: "Notes", onClick: onOpenNotes, color: "#BA7517" },
+          { icon: Bot, label: "AI", onClick: onOpenAI, color: "#6C5CE7" },
+          { icon: Users, label: "Contacts", onClick: onOpenContacts, color: "#E11D48" },
+          { icon: Layers, label: "Communities", onClick: onOpenCommunities, color: "#7C3AED" },
+          { icon: Megaphone, label: "Channels", onClick: onOpenChannels, color: "#EA580C" },
+          { icon: Store, label: "Business", onClick: onOpenBusiness, color: "#059669" },
+          { icon: CalendarDays, label: "Events", onClick: onOpenEvents, color: "#DB2777" },
+          { icon: Wallet, label: "Pay", onClick: onOpenPayments, color: "#16A34A" },
+          { icon: ListTodo, label: "Tasks", onClick: onOpenTasks, color: "#2563EB" },
+          { icon: StickyNote, label: "Notes", onClick: onOpenNotes, color: "#D97706" },
+          { icon: Bell, label: "Alerts", onClick: onOpenNotifications, color: "#CA8A04" },
+          { icon: Search, label: "Explore", onClick: onOpenGlobalSearch, color: "#0284C7" },
         ].map((it) => (
-          <button key={it.label} onClick={it.onClick} style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 4, flexShrink: 0 }}>
-            <div style={{ width: 40, height: 40, borderRadius: 12, background: `${it.color}22`, boxShadow: `0 0 12px 2px ${it.color}55`, display: "flex", alignItems: "center", justifyContent: "center" }}>
-              <it.icon size={18} color={it.color} />
-            </div>
-            <span style={{ fontSize: 9.5, color: T.textMuted, whiteSpace: "nowrap" }}>{it.label}</span>
+          <button key={it.label} className="cn-chip" onClick={it.onClick} style={{ background: `${it.color}14`, color: T.text, borderColor: `${it.color}28` }}>
+            <it.icon size={14} color={it.color} />
+            <span>{it.label}</span>
           </button>
         ))}
       </div>
@@ -1044,16 +1131,16 @@ function HomeScreen({ T, presence, connState, myOnlineDevices, onOpenLiveModal, 
       {!results && <StatusRow T={T} me={me} onOpenStatus={onOpenStatus} />}
 
       {!results && (
-        <div style={{ display: "flex", gap: 8, padding: "10px 16px 2px" }}>
+        <div style={{ display: "flex", gap: 6, padding: "8px 16px 6px" }}>
           {[
             { id: "all", label: "All" },
             { id: "unread", label: "Unread" },
             { id: "groups", label: "Groups" },
           ].map((f) => (
             <button key={f.id} onClick={() => setChatFilter(f.id)} style={{
-              padding: "6px 14px", borderRadius: 999, fontSize: 12.5, fontWeight: 600,
-              background: chatFilter === f.id ? brandGradient : T.bg,
-              color: chatFilter === f.id ? "#fff" : T.textMuted,
+              padding: "5px 13px", borderRadius: 999, fontSize: 12, fontWeight: 600,
+              background: chatFilter === f.id ? "rgba(0,168,132,0.16)" : T.bg,
+              color: chatFilter === f.id ? green : T.textMuted,
             }}>
               {f.label}
             </button>
@@ -1061,46 +1148,71 @@ function HomeScreen({ T, presence, connState, myOnlineDevices, onOpenLiveModal, 
         </div>
       )}
 
-      <div style={{ flex: 1, overflowY: "auto" }}>
+      <div style={{ flex: 1, overflowY: "auto", padding: "4px 0 12px" }}>
         {loading ? (
-          <p style={{ textAlign: "center", marginTop: 40, color: T.textFaint, fontSize: 13 }}>Loading…</p>
+          <p style={{ textAlign: "center", marginTop: 40, color: T.textFaint, fontSize: 13 }}>Loading conversations…</p>
         ) : list.length === 0 ? (
-          <p style={{ textAlign: "center", marginTop: 40, color: T.textFaint, fontSize: 13 }}>No chats found</p>
+          <div style={{ textAlign: "center", marginTop: 48, padding: "0 24px" }}>
+            <MessageSquare size={32} color={T.textFaint} style={{ opacity: 0.45, marginBottom: 10 }} />
+            <p style={{ margin: 0, color: T.textMuted, fontSize: 13.5, fontWeight: 600 }}>No chats found</p>
+            <p style={{ margin: "4px 0 0", color: T.textFaint, fontSize: 12 }}>Start a group or add a contact to begin chatting.</p>
+          </div>
         ) : (
           list.map((c) => {
             const online = c.type === "personal" && presence.has(c.otherUser?.id);
+            const isActive = activeChatId === c.id;
+            const isMineLast = c.lastMessage?.from === me?.id;
+            const isTyping = typingByChat[c.id]?.size > 0;
+            const previewText = isTyping
+              ? "typing…"
+              : c.lastMessage?.kind && c.lastMessage.kind !== "text"
+                ? `📎 ${c.lastMessage.kind}`
+                : (c.lastMessage?.text || "No messages yet");
             return (
               <div key={c.id} style={{ position: "relative" }}>
-                <button onClick={() => onOpenChat(c)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 12, padding: "10px 16px", borderBottom: `1px solid ${T.border}`, textAlign: "left" }}>
+                <button className={`cn-chat-row${isActive ? " active" : ""}`} onClick={() => onOpenChat(c)}>
                   {c.type === "group" ? (
-                    <div style={{ width: 46, height: 46, borderRadius: "50%", background: "rgba(124,111,224,.15)", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                      <Users size={19} color={violet} />
+                    <div style={{ width: 48, height: 48, borderRadius: "50%", background: "rgba(108,92,231,0.14)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                      <Users size={20} color={violet} />
                     </div>
                   ) : (
-                    <Avatar name={c.otherUser?.name || "?"} size={46} online={online} color={c.otherUser?.avatarColor} avatarUrl={c.otherUser?.avatarUrl} />
+                    <Avatar name={c.otherUser?.name || "?"} size={48} online={online} color={c.otherUser?.avatarColor} avatarUrl={c.otherUser?.avatarUrl} />
                   )}
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <p style={{ margin: 0, fontWeight: 700, fontSize: 13.5, color: T.text }}>
-                      {c.label} {c.isSecret && <Lock size={10} color={violet} style={{ display: "inline", marginLeft: 3 }} />}
-                    </p>
-                    <p style={{ margin: 0, fontSize: 12, color: (typingByChat[c.id]?.size > 0) ? "#16A34A" : T.textMuted, fontWeight: (typingByChat[c.id]?.size > 0) ? 600 : 400, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                      {typingByChat[c.id]?.size > 0
-                        ? "typing…"
-                        : c.lastMessage?.kind && c.lastMessage.kind !== "text" ? `📎 ${c.lastMessage.kind}` : (c.lastMessage?.text || "No messages yet")}
-                    </p>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                      <p style={{ margin: 0, fontWeight: 700, fontSize: 14.5, color: T.text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", display: "flex", alignItems: "center", gap: 4 }}>
+                        {c.label} {c.isSecret && <Lock size={11} color={violet} />}
+                      </p>
+                      <span style={{ fontSize: 11, color: c.unread > 0 ? green : T.textFaint, fontWeight: c.unread > 0 ? 700 : 400, flexShrink: 0 }}>
+                        {formatListTime(c.lastMessage?.time || c.createdAt)}
+                      </span>
+                    </div>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginTop: 3 }}>
+                      <p style={{ margin: 0, fontSize: 12.8, color: isTyping ? green : T.textMuted, fontWeight: isTyping ? 600 : 400, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", display: "flex", alignItems: "center", gap: 4, minWidth: 0 }}>
+                        {!isTyping && isMineLast && (
+                          c.lastMessage.status === "seen" ? <CheckCheck size={13} color="#53BDEB" style={{ flexShrink: 0 }} />
+                          : c.lastMessage.status === "delivered" ? <CheckCheck size={13} color={T.textFaint} style={{ flexShrink: 0 }} />
+                          : <Check size={13} color={T.textFaint} style={{ flexShrink: 0 }} />
+                        )}
+                        <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+                          {!isTyping && c.type === "group" && c.lastMessageSenderName ? `${c.lastMessageSenderName}: ` : ""}
+                          {previewText}
+                        </span>
+                      </p>
+                      {c.unread > 0 && (
+                        <span style={{ background: green, color: "#fff", borderRadius: 999, fontSize: 10.5, fontWeight: 700, padding: "2px 7px", minWidth: 20, textAlign: "center", flexShrink: 0 }}>{c.unread}</span>
+                      )}
+                    </div>
                   </div>
-                  {c.unread > 0 && (
-                    <span style={{ background: brandGradient, color: "#fff", borderRadius: 999, fontSize: 10, fontWeight: 700, padding: "2px 7px" }}>{c.unread}</span>
-                  )}
                 </button>
                 <button onClick={(e) => { e.stopPropagation(); setMenuFor(menuFor === c.id ? null : c.id); }}
-                  style={{ position: "absolute", right: 6, top: 8, padding: 6 }}>
-                  <span style={{ fontSize: 16, color: T.textFaint }}>⋮</span>
+                  style={{ position: "absolute", right: 12, bottom: 8, padding: 4, opacity: 0.55 }} title="More options">
+                  <span style={{ fontSize: 14, color: T.textMuted }}>⋮</span>
                 </button>
                 {menuFor === c.id && (
-                  <div style={{ position: "absolute", right: 10, top: 30, background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, boxShadow: "0 4px 14px rgba(0,0,0,.15)", zIndex: 5 }}>
-                    <button onClick={() => hideChat(c.id)} style={{ display: "flex", alignItems: "center", gap: 6, padding: "9px 14px", fontSize: 12, color: T.text, whiteSpace: "nowrap" }}>
-                      <EyeOff size={13} /> Hide chat
+                  <div style={{ position: "absolute", right: 14, top: 38, background: T.card, border: `1px solid ${T.border}`, borderRadius: 10, boxShadow: "0 8px 24px rgba(0,0,0,.18)", zIndex: 10 }}>
+                    <button onClick={() => hideChat(c.id)} style={{ display: "flex", alignItems: "center", gap: 6, padding: "9px 14px", fontSize: 12.5, color: T.text, whiteSpace: "nowrap" }}>
+                      <EyeOff size={14} /> Hide chat
                     </button>
                   </div>
                 )}
@@ -1702,7 +1814,7 @@ function CreateGroupScreen({ T, onBack, onCreated }) {
 }
 
 /* ---------------- Message bubble ---------------- */
-function MessageBubble({ T, m, mine, meId, onEdit, onDelete, onReact, onStar, onPin, onForward, onStopLive }) {
+function MessageBubble({ T, m, mine, meId, senderName, onEdit, onDelete, onReact, onStar, onPin, onForward, onStopLive }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(m.text);
@@ -1747,13 +1859,13 @@ function MessageBubble({ T, m, mine, meId, onEdit, onDelete, onReact, onStar, on
     return editing ? (
       <input value={draft} autoFocus onChange={(e) => setDraft(e.target.value)}
         onKeyDown={(e) => { if (e.key === "Enter") { onEdit(m.id, draft); setEditing(false); } }}
-        style={{ border: "none", outline: "none", borderBottom: "1px solid rgba(0,0,0,.2)", background: "transparent", fontSize: 13.5 }} />
-    ) : <p style={{ margin: 0, fontSize: 13.5 }}>{renderTextWithMentions(m.text, T)} {m.edited && <span style={{ fontSize: 9.5, opacity: .6 }}>(edited)</span>}</p>;
+        style={{ border: "none", outline: "none", borderBottom: "1px solid rgba(0,0,0,.25)", background: "transparent", fontSize: 14.2, color: T.text, width: "100%" }} />
+    ) : <p style={{ margin: 0, fontSize: 14.2, lineHeight: 1.45, wordBreak: "break-word" }}>{renderTextWithMentions(m.text, T)} {m.edited && <span style={{ fontSize: 10, opacity: .6 }}>(edited)</span>}</p>;
   };
 
   return (
-    <div style={{ display: "flex", justifyContent: mine ? "flex-end" : "flex-start", marginBottom: 12 }}>
-      <div style={{ maxWidth: "75%" }}>
+    <div className="cn-msg-row" style={{ justifyContent: mine ? "flex-end" : "flex-start" }}>
+      <div className="cn-msg-bubble-wrap">
         {m.isSuspicious && !mine && (
           <div style={{ display: "flex", alignItems: "flex-start", gap: 6, borderRadius: 10, padding: "6px 9px", marginBottom: 4, background: "rgba(224,112,138,.12)", border: "1px solid rgba(224,112,138,.35)" }}>
             <span style={{ fontSize: 13 }}>⚠️</span>
@@ -1770,14 +1882,17 @@ function MessageBubble({ T, m, mine, meId, onEdit, onDelete, onReact, onStar, on
         <div
           onClick={() => setMenuOpen((v) => !v)}
           style={{
-            padding: "8px 12px", borderRadius: 14, background: mine ? T.bubbleMe : T.bubbleThem, color: T.text,
+            padding: "8px 12px 6px", borderRadius: 14, background: mine ? T.bubbleMe : T.bubbleThem, color: T.text,
             borderTopRightRadius: mine ? 4 : 14, borderTopLeftRadius: mine ? 14 : 4,
-            boxShadow: "0 1px 2px rgba(0,0,0,.08)", cursor: "pointer", position: "relative",
+            boxShadow: "0 1px 2px rgba(11,20,26,.12)", cursor: "pointer", position: "relative",
           }}
         >
+          {!mine && senderName && (
+            <p style={{ margin: "0 0 2px", fontSize: 11.5, fontWeight: 700, color: green }}>{senderName}</p>
+          )}
           {renderContent()}
           <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 3, marginTop: 3 }}>
-            <span style={{ fontSize: 9.5, color: T.textMuted }}>{timeStr(m.time)}</span>
+            <span style={{ fontSize: 10, color: T.textMuted }}>{timeStr(m.time)}</span>
             {mine && (
               m.pending || m.queued
                 ? <Clock size={11} color={T.textFaint} />
@@ -2216,38 +2331,41 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
       : (online ? "online" : formatLastSeen(lastSeen?.[chat.otherUser?.id]));
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
-        <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card, position: "relative" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 16px", borderBottom: `1px solid ${T.border}`, background: T.card, zIndex: 3 }}>
+        <button className="cn-icon-btn" onClick={onBack} title="Back"><ChevronLeft size={20} color={T.text} /></button>
         {chat.type === "group" ? (
-          <div style={{ width: 36, height: 36, borderRadius: "50%", background: "rgba(124,111,224,.15)", display: "flex", alignItems: "center", justifyContent: "center" }}>
-            <Users size={16} color={violet} />
+          <div style={{ width: 38, height: 38, borderRadius: "50%", background: "rgba(108,92,231,.14)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+            <Users size={18} color={violet} />
           </div>
-        ) : <Avatar name={title || "?"} size={36} online={online} color={chat.otherUser?.avatarColor} avatarUrl={chat.otherUser?.avatarUrl} />}
-        <div style={{ flex: 1 }}>
-          <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text, display: "flex", alignItems: "center", gap: 5 }}>
+        ) : <Avatar name={title || "?"} size={38} online={online} color={chat.otherUser?.avatarColor} avatarUrl={chat.otherUser?.avatarUrl} />}
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <p style={{ margin: 0, fontWeight: 700, fontSize: 15, color: T.text, display: "flex", alignItems: "center", gap: 6, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
             {title}
             {chat.isSecret && (
-              <span style={{ display: "flex", alignItems: "center", gap: 3, fontSize: 9.5, fontWeight: 700, color: keysReady ? violet : T.textFaint, background: keysReady ? "rgba(124,111,224,.12)" : T.bg, borderRadius: 999, padding: "2px 6px" }}>
-                <Lock size={9} /> {keysReady ? "Encrypted" : "Setting up…"}
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 3, fontSize: 10, fontWeight: 700, color: keysReady ? violet : T.textFaint, background: keysReady ? "rgba(108,92,231,.12)" : T.bg, borderRadius: 999, padding: "2px 7px" }}>
+                <Lock size={9} /> {keysReady ? "E2EE" : "Setting up…"}
               </span>
             )}
           </p>
-          <p style={{ margin: 0, fontSize: 11, color: typingUsers.size > 0 || online ? "#16A34A" : T.textMuted, fontWeight: typingUsers.size > 0 ? 600 : 400 }}>{subtitle}</p>
+          <p style={{ margin: 0, fontSize: 11.5, color: typingUsers.size > 0 || online ? green : T.textMuted, fontWeight: typingUsers.size > 0 ? 600 : 400, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{subtitle}</p>
         </div>
         {connState && connState.status !== "connected" && (
-          <button onClick={onOpenLiveModal} title="Connection status" style={{ fontSize: 10, fontWeight: 700, color: "#D97706", background: "rgba(217,119,6,.14)", borderRadius: 999, padding: "3px 7px" }}>
+          <button onClick={onOpenLiveModal} title="Connection status" style={{ fontSize: 10.5, fontWeight: 700, color: "#D97706", background: "rgba(217,119,6,.14)", borderRadius: 999, padding: "4px 9px" }}>
             {connState.status === "offline" ? "Offline" : "Syncing"}
           </button>
         )}
-        <button onClick={() => onStartCall(chat, "voice")}><Phone size={18} color={T.textMuted} /></button>
-        <button onClick={() => onStartCall(chat, "video")}><VideoIcon size={19} color={T.textMuted} /></button>
-        <button onClick={() => setAiPanelOpen((v) => !v)}><Sparkles size={19} color={aiPanelOpen ? violet : T.textMuted} /></button>
-        <button onClick={() => setSecurityMenuOpen((v) => !v)}><ShieldCheck size={18} color={securityMenuOpen ? violet : T.textMuted} /></button>
-        <button onClick={() => setWallpaperPickerOpen((v) => !v)}><ImageIcon size={18} color={wallpaperPickerOpen ? violet : T.textMuted} /></button>
-        {chat.type === "group" && (
-          <button onClick={() => setInvitePanelOpen((v) => !v)}><Link2 size={18} color={invitePanelOpen ? violet : T.textMuted} /></button>
-        )}
+        <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
+          <button className="cn-icon-btn" title="Voice call" onClick={() => onStartCall(chat, "voice")}><Phone size={18} color={T.textMuted} /></button>
+          <button className="cn-icon-btn" title="Video call" onClick={() => onStartCall(chat, "video")}><VideoIcon size={18} color={T.textMuted} /></button>
+          <button className="cn-icon-btn" title="AI tools" onClick={() => setAiPanelOpen((v) => !v)}><Sparkles size={18} color={aiPanelOpen ? violet : T.textMuted} /></button>
+          <button className="cn-icon-btn" title="Security & disappearing" onClick={() => setSecurityMenuOpen((v) => !v)}><ShieldCheck size={18} color={securityMenuOpen ? violet : T.textMuted} /></button>
+          <button className="cn-icon-btn" title="Export chat as CSV" onClick={() => api.exportChatCsv(chat.id).catch((e) => onNotify?.({ title: "Export failed", body: e.message, tone: "error" }))}><Download size={17} color={T.textMuted} /></button>
+          <button className="cn-icon-btn" title="Wallpaper" onClick={() => setWallpaperPickerOpen((v) => !v)}><ImageIcon size={17} color={wallpaperPickerOpen ? violet : T.textMuted} /></button>
+          {chat.type === "group" && (
+            <button className="cn-icon-btn" title="Group invite link" onClick={() => setInvitePanelOpen((v) => !v)}><Link2 size={17} color={invitePanelOpen ? violet : T.textMuted} /></button>
+          )}
+        </div>
       </div>
 
       {invitePanelOpen && chat.type === "group" && (
@@ -2284,10 +2402,38 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
         );
       })()}
 
-      <div ref={scrollRef} style={{ flex: 1, overflowY: "auto", padding: 12, background: wallpaper || T.bg }}>
-        {messages.map((m) => (
-          <MessageBubble key={m.id} T={T} m={m} mine={m.from === me.id} meId={me.id} onEdit={editMsg} onDelete={deleteMsg} onReact={reactMsg} onStar={starMsg} onPin={pinMsg} onForward={setForwardingId} onStopLive={stopLive} />
-        ))}
+      <div
+        ref={scrollRef}
+        className={!wallpaper ? (T.bg === "#0B141A" ? "cn-chat-canvas-dark" : "cn-chat-canvas-light") : ""}
+        style={{ flex: 1, overflowY: "auto", padding: "18px clamp(12px, 4vw, 48px)", ...(wallpaper ? { background: wallpaper } : {}) }}
+      >
+        {messages.length === 0 ? (
+          <div style={{ display: "flex", justifyContent: "center", marginTop: 40 }}>
+            <span className="cn-date-pill" style={{ background: T.card, color: T.textMuted }}>
+              {chat.isSecret ? "Messages are end-to-end encrypted 🔒" : "No messages yet — say hello!"}
+            </span>
+          </div>
+        ) : (
+          messages.map((m, i) => {
+            const prev = messages[i - 1];
+            const showDate = !prev || new Date(prev.time).toDateString() !== new Date(m.time).toDateString();
+            const senderName = chat.type === "group" && m.from !== me.id
+              ? (detail?.members?.find((u) => u.id === m.from)?.name || null)
+              : null;
+            return (
+              <React.Fragment key={m.id}>
+                {showDate && (
+                  <div style={{ display: "flex", justifyContent: "center", margin: "12px 0 14px" }}>
+                    <span className="cn-date-pill" style={{ background: T.card, color: T.textMuted }}>
+                      {formatDateDivider(m.time)}
+                    </span>
+                  </div>
+                )}
+                <MessageBubble T={T} m={m} mine={m.from === me.id} meId={me.id} senderName={senderName} onEdit={editMsg} onDelete={deleteMsg} onReact={reactMsg} onStar={starMsg} onPin={pinMsg} onForward={setForwardingId} onStopLive={stopLive} />
+              </React.Fragment>
+            );
+          })
+        )}
       </div>
 
       {scheduledList.length > 0 && (
@@ -2356,25 +2502,25 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
         </div>
       )}
 
-      <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 12px", borderTop: `1px solid ${T.border}` }}>
-        <button onClick={() => setEmojiOpen((v) => !v)}><Smile size={19} color={T.textMuted} /></button>
-        <button onClick={() => setStickerOpen((v) => !v)}><Sticker size={19} color={stickerOpen ? green : T.textMuted} /></button>
-        <button onClick={() => setPollOpen((v) => !v)}><BarChart3 size={18} color={pollOpen ? green : T.textMuted} /></button>
-        <button onClick={() => fileInputRef.current?.click()}><Paperclip size={19} color={T.textMuted} /></button>
-        <button onClick={() => setLocationPickerOpen((v) => !v)}><MapPin size={18} color={locationPickerOpen ? green : T.textMuted} /></button>
-        <button onClick={() => setScheduleOpen((v) => !v)}><Clock size={18} color={scheduleOpen ? green : T.textMuted} /></button>
+      <div className="cn-composer" style={{ display: "flex", alignItems: "center", gap: 6, padding: "10px 14px", borderTop: `1px solid ${T.border}`, background: T.card }}>
+        <button className="cn-icon-btn" title="Emoji" onClick={() => setEmojiOpen((v) => !v)}><Smile size={19} color={emojiOpen ? green : T.textMuted} /></button>
+        <button className="cn-icon-btn" title="Stickers" onClick={() => setStickerOpen((v) => !v)}><Sticker size={19} color={stickerOpen ? green : T.textMuted} /></button>
+        <button className="cn-icon-btn" title="Create poll" onClick={() => setPollOpen((v) => !v)}><BarChart3 size={18} color={pollOpen ? green : T.textMuted} /></button>
+        <button className="cn-icon-btn" title="Attach file" onClick={() => fileInputRef.current?.click()}><Paperclip size={18} color={T.textMuted} /></button>
+        <button className="cn-icon-btn" title="Location" onClick={() => setLocationPickerOpen((v) => !v)}><MapPin size={18} color={locationPickerOpen ? green : T.textMuted} /></button>
+        <button className="cn-icon-btn" title="Schedule message" onClick={() => setScheduleOpen((v) => !v)}><Clock size={18} color={scheduleOpen ? green : T.textMuted} /></button>
         <input ref={fileInputRef} type="file" hidden onChange={handleFile} />
-        <div style={{ flex: 1, display: "flex", alignItems: "center", background: T.bg, borderRadius: 20, padding: "8px 14px" }}>
+        <div className="cn-input-focus" style={{ flex: 1, display: "flex", alignItems: "center", background: T.bg, border: `1px solid transparent`, borderRadius: 22, padding: "10px 16px" }}>
           <input value={text} onChange={(e) => handleTyping(e.target.value)} onKeyDown={(e) => e.key === "Enter" && sendText()}
-            placeholder="Message" style={{ border: "none", outline: "none", background: "transparent", flex: 1, fontSize: 13.5, color: T.text }} />
+            placeholder="Type a message…" style={{ border: "none", outline: "none", background: "transparent", flex: 1, fontSize: 14, color: T.text }} />
         </div>
         {text ? (
-          <button onClick={sendText} style={{ width: 38, height: 38, borderRadius: "50%", background: brandGradient, display: "flex", alignItems: "center", justifyContent: "center" }}>
-            <Send size={16} color="#fff" />
+          <button title="Send message" onClick={sendText} style={{ width: 42, height: 42, borderRadius: "50%", background: brandGradient, display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 4px 12px rgba(0,168,132,0.28)", flexShrink: 0 }}>
+            <Send size={17} color="#fff" />
           </button>
         ) : (
-          <button onClick={recording ? stopRecording : startRecording} style={{ width: 38, height: 38, borderRadius: "50%", background: recording ? "#E0708A" : green, display: "flex", alignItems: "center", justifyContent: "center" }}>
-            {recording ? <Square size={14} color="#fff" /> : <Mic size={16} color="#fff" />}
+          <button title={recording ? "Stop recording" : "Voice message"} onClick={recording ? stopRecording : startRecording} style={{ width: 42, height: 42, borderRadius: "50%", background: recording ? "#EF4444" : brandGradient, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+            {recording ? <Square size={14} color="#fff" /> : <Mic size={17} color="#fff" />}
           </button>
         )}
       </div>
@@ -5363,44 +5509,59 @@ export default function App() {
   };
 
   const Frame = ({ children }) => (
-    <div style={{ width: "100%", height: "100vh", background: T.card, overflow: "hidden", position: "relative" }}>
+    <div style={{ width: "100%", height: "100dvh", background: T.card, overflow: "hidden", position: "relative", "--cn-border": T.border }}>
       {children}
     </div>
   );
 
-  if (!me) return <Frame><LoginScreen T={T} onLoggedIn={setMe} /></Frame>;
+  if (!me) return <LoginScreen T={T} onLoggedIn={setMe} />;
   if (locked) return <Frame><AppLockScreen T={T} onUnlock={() => setLocked(false)} /></Frame>;
+
+  const isHome = screen === "home";
 
   return (
     <Frame>
-      {screen === "home" && (
-        <HomeScreen
-          T={T} presence={presence} me={me}
-          connState={connState} myOnlineDevices={myOnlineDevices}
-          onOpenLiveModal={() => setLiveModalOpen(true)}
-          onOpenChat={(c) => { setActiveChat(c); setScreen("chat"); }}
-          onOpenAI={() => setScreen("ai")}
-          onOpenProfile={() => setScreen("profile")}
-          onOpenCreateGroup={() => setScreen("creategroup")}
-          onOpenVoice={() => setVoiceOpen(true)}
-          onOpenCommunities={() => setScreen("communities")}
-          onOpenChannels={() => setScreen("channels")}
-          onOpenBusiness={() => setScreen("business")}
-          onOpenContacts={() => setScreen("contacts")}
-          onOpenStatus={(payload) => {
-            if (payload.type === "compose") { setScreen("statusCompose"); return; }
-            setStatusView(payload);
-            setScreen("statusView");
-          }}
-          onOpenEvents={() => setScreen("events")}
-          onOpenNotifications={() => setScreen("notifications")}
-          onOpenGlobalSearch={() => setScreen("globalsearch")}
-          onOpenPayments={() => setScreen("payments")}
-          onOpenAssistant={() => setScreen("aiAssistant")}
-          onOpenTasks={() => setScreen("tasks")}
-          onOpenNotes={() => setScreen("notes")}
-        />
-      )}
+      <div className="cn-shell">
+        <aside className={`cn-sidebar${isHome ? "" : " cn-hide-mobile"}`}>
+          <HomeScreen
+            T={T} presence={presence} me={me}
+            activeChatId={screen === "chat" ? activeChat?.id : null}
+            connState={connState} myOnlineDevices={myOnlineDevices}
+            onOpenLiveModal={() => setLiveModalOpen(true)}
+            onOpenChat={(c) => { setActiveChat(c); setScreen("chat"); }}
+            onOpenAI={() => setScreen("ai")}
+            onOpenProfile={() => setScreen("profile")}
+            onOpenCreateGroup={() => setScreen("creategroup")}
+            onOpenVoice={() => setVoiceOpen(true)}
+            onOpenCommunities={() => setScreen("communities")}
+            onOpenChannels={() => setScreen("channels")}
+            onOpenBusiness={() => setScreen("business")}
+            onOpenContacts={() => setScreen("contacts")}
+            onOpenStatus={(payload) => {
+              if (payload.type === "compose") { setScreen("statusCompose"); return; }
+              setStatusView(payload);
+              setScreen("statusView");
+            }}
+            onOpenEvents={() => setScreen("events")}
+            onOpenNotifications={() => setScreen("notifications")}
+            onOpenGlobalSearch={() => setScreen("globalsearch")}
+            onOpenPayments={() => setScreen("payments")}
+            onOpenAssistant={() => setScreen("aiAssistant")}
+            onOpenTasks={() => setScreen("tasks")}
+            onOpenNotes={() => setScreen("notes")}
+          />
+        </aside>
+
+        <main className={`cn-main${isHome ? " cn-hide-mobile" : ""}`}>
+          {isHome && (
+            <WelcomePane
+              T={T} me={me} connState={connState}
+              onOpenLiveModal={() => setLiveModalOpen(true)}
+              onOpenCreateGroup={() => setScreen("creategroup")}
+              onOpenContacts={() => setScreen("contacts")}
+              onOpenAI={() => setScreen("ai")}
+            />
+          )}
       {screen === "chat" && activeChat && (
         <ChatScreen T={T} chat={activeChat} me={me} presence={presence} lastSeen={lastSeen} connState={connState} onOpenLiveModal={() => setLiveModalOpen(true)} onNotify={pushToast} onBack={() => setScreen("home")} onStartCall={startCall} />
       )}
@@ -5536,6 +5697,8 @@ export default function App() {
       {screen === "notes" && <NotesScreen T={T} onBack={() => setScreen("home")} />}
       {screen === "aiDailySummary" && <AIDailySummaryScreen T={T} onBack={() => setScreen("home")} />}
       {screen === "aiPlanner" && <AIPlannerScreen T={T} onBack={() => setScreen("home")} />}
+        </main>
+      </div>
 
       <AIConfirmationModal T={T} action={pendingAiAction} onConfirm={confirmAiAction} onCancel={cancelAiAction} />
 
