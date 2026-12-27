@@ -1,0 +1,21 @@
+{
+  "name": "Chatnova Realtime Server",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:24",
+  "forwardPorts": [4000],
+  "portsAttributes": {
+    "4000": {
+      "label": "Chatnova Live App & Realtime Server",
+      "onAutoForward": "openPreview",
+      "visibility": "public"
+    }
+  },
+  "postCreateCommand": "npm run build",
+  "postAttachCommand": "npm start",
+  "customizations": {
+    "vscode": {
+      "settings": {
+        "terminal.integrated.defaultProfile.linux": "bash"
+      }
+    }
+  }
+}

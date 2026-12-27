@@ -1,0 +1,53 @@
+name: Live Realtime Smoke Test
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["main"]
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Build frontend and install backend
+        run: npm run build
+
+      - name: Boot realtime server and verify APIs + SQLite WAL
+        run: |
+          PORT=4000 HOST=127.0.0.1 node backend/server.js > /tmp/chatnova.log 2>&1 &
+          SERVER_PID=$!
+          trap "kill $SERVER_PID 2>/dev/null || true" EXIT
+
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:4000/api/health > /dev/null; then
+              break
+            fi
+            sleep 0.5
+          done
+
+          echo "=== /api/health ==="
+          curl -sf http://127.0.0.1:4000/api/health | tee /dev/stderr | grep -q "sqlite-wal"
+
+          echo ""
+          echo "=== Login + Realtime DB APIs ==="
+          curl -sf -X POST http://127.0.0.1:4000/api/auth/send-otp \
+            -H "Content-Type: application/json" \
+            -d '{"phone":"9876543210"}' > /dev/null
+
+          TOKEN=$(curl -sf -X POST http://127.0.0.1:4000/api/auth/verify-otp \
+            -H "Content-Type: application/json" \
+            -d '{"phone":"9876543210","code":"1234","deviceId":"gh-smoke","deviceName":"GitHub Actions"}' \
+            | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.accessToken);")
+
+          curl -sf http://127.0.0.1:4000/api/realtime/db/stats -H "Authorization: Bearer $TOKEN" | grep -q '"engine":"sqlite-wal"'
+          curl -sf http://127.0.0.1:4000/api/realtime/metrics -H "Authorization: Bearer $TOKEN" | grep -q '"ok":true'
+          curl -sf http://127.0.0.1:4000/api/realtime/openapi.json -H "Authorization: Bearer $TOKEN" | grep -q '"openapi":"3.0.3"'
+          echo "All live GitHub Actions smoke checks passed!"

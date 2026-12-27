@@ -1,4 +1,12 @@
-# Chatnova — Full Stack (V1–V7, production-structured)
+# Chatnova — Full Stack Realtime Messaging & AI Super-App
+
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/kudumulasreenivasulureddy/Chatnova?quickstart=1)
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/kudumulasreenivasulureddy/Chatnova)
+
+> **Run live in GitHub:** GitHub Pages only hosts static sites and cannot run WebSockets or databases. To run the **full live Chatnova real-time server + SQLite WAL database** right from GitHub:
+> 1. Click **Open in GitHub Codespaces** above (auto-builds & starts port `4000` with a public HTTPS link you can open on your phone too).
+> 2. Or click **Deploy to Render** above for a permanent 24/7 public URL (uses `render.yaml`, health check at `/api/health`).
+> 3. GitHub Actions automatically verifies the build and live API smoke test on every push (`Actions` tab).
 
 ## V7 — AI Personal Assistant & Killer Features (complete)
 
