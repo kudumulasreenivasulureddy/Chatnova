@@ -85,6 +85,7 @@ export const api = {
 
   getChats: () => request("/chats"),
   getChat: (chatId) => request(`/chats/${chatId}`),
+  startPersonalChat: (otherUserId) => request("/chats/personal", { method: "POST", body: JSON.stringify({ otherUserId }) }),
   createGroup: (name, memberIds, isSecret) => request("/chats/group", { method: "POST", body: JSON.stringify({ name, memberIds, isSecret }) }),
   getMessages: (chatId) => request(`/chats/${chatId}/messages`),
   sendMessage: (chatId, payload) => request(`/chats/${chatId}/messages`, { method: "POST", body: JSON.stringify(payload) }),

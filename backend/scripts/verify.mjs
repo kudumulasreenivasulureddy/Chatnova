@@ -64,6 +64,13 @@ try {
   const chats = await (await fetch(`${BASE}/api/chats`, { headers: h })).json();
   assert(Array.isArray(chats) && chats.length > 0, "GET /api/chats returned chats");
 
+  const direct = await (await fetch(`${BASE}/api/chats/personal`, {
+    method: "POST",
+    headers: h,
+    body: JSON.stringify({ otherUserId: "u_meera" }),
+  })).json();
+  assert(direct.type === "personal" && direct.otherUser?.id === "u_meera", "POST /api/chats/personal started 1:1 chat");
+
   const cid = chats[0].id;
   const orig = await (await fetch(`${BASE}/api/chats/${cid}/messages`, {
     method: "POST",

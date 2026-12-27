@@ -55,6 +55,54 @@ router.get("/", async (req, res) => {
   res.json(summaries);
 });
 
+// POST /api/chats/personal  { otherUserId } — get-or-create a 1:1 chat with any registered user
+router.post("/personal", async (req, res) => {
+  await db.read();
+  const { otherUserId } = req.body || {};
+  if (!otherUserId || otherUserId === req.userId) {
+    return res.status(400).json({ error: "Valid otherUserId required" });
+  }
+  const other = db.data.users.find((u) => u.id === otherUserId);
+  if (!other) return res.status(404).json({ error: "User not found" });
+
+  if (await isBlockedEitherWay(req.userId, otherUserId)) {
+    return res.status(403).json({ error: "You can't message this user" });
+  }
+  if (!canSee(req.userId, otherUserId, "whoCanMessage")) {
+    return res.status(403).json({ error: "This user isn't accepting messages from you" });
+  }
+
+  let chat = db.data.chats.find(
+    (c) => c.type === "personal" && c.members.includes(req.userId) && c.members.includes(otherUserId)
+  );
+  if (chat) {
+    // Unhide if this user previously hid it
+    if (Array.isArray(chat.hiddenBy) && chat.hiddenBy.includes(req.userId)) {
+      chat.hiddenBy = chat.hiddenBy.filter((id) => id !== req.userId);
+      await db.write();
+    }
+    return res.json(chatSummary(chat, req.userId));
+  }
+
+  chat = {
+    id: uuid(),
+    type: "personal",
+    members: [req.userId, otherUserId],
+    createdAt: Date.now(),
+    hiddenBy: [],
+    isSecret: false,
+    disappearing: { enabled: false, durationMs: null },
+    pinnedMessageId: null,
+    wallpaper: null,
+  };
+  db.data.chats.push(chat);
+  await db.write();
+
+  emitToUser(req.userId, "chat:new", chatSummary(chat, req.userId));
+  emitToUser(otherUserId, "chat:new", chatSummary(chat, otherUserId));
+  res.status(201).json(chatSummary(chat, req.userId));
+});
+
 // POST /api/chats/group  { name, memberIds: [], isSecret? }
 // V4: honors each invitee's "whoCanAddToGroups" privacy setting and drops blocked pairs.
 router.post("/group", async (req, res) => {

@@ -130,7 +130,108 @@ function formatDateDivider(ts) {
   if (d.toDateString() === y.toDateString()) return "Yesterday";
   return d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric", year: d.getFullYear() !== now.getFullYear() ? "numeric" : undefined });
 }
-function WelcomePane({ T, me, onOpenCreateGroup, onOpenContacts, onOpenAI, connState, onOpenLiveModal }) {
+function NewChatModal({ T, open, onClose, presence, onSelectChat, onCreateGroup, onNotify }) {
+  const [users, setUsers] = useState([]);
+  const [q, setQ] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [busyId, setBusyId] = useState(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setLoading(true);
+    setQ("");
+    api.listUsers()
+      .then((list) => setUsers(Array.isArray(list) ? list : []))
+      .catch((e) => onNotify?.({ title: "Could not load users", body: e.message, tone: "error" }))
+      .finally(() => setLoading(false));
+  }, [open, onNotify]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const lower = q.trim().toLowerCase();
+  const filtered = users
+    .filter((u) => !lower || (u.name || "").toLowerCase().includes(lower) || (u.username || "").toLowerCase().includes(lower))
+    .sort((a, b) => Number(presence.has(b.id)) - Number(presence.has(a.id)) || (a.name || "").localeCompare(b.name || ""));
+
+  const start = async (userId) => {
+    setBusyId(userId);
+    try {
+      const chat = await api.startPersonalChat(userId);
+      onClose();
+      onSelectChat(chat);
+    } catch (e) {
+      onNotify?.({ title: "Could not start chat", body: e.message, tone: "error" });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.48)", zIndex: 95, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+      <div onClick={(e) => e.stopPropagation()} style={{ width: "100%", maxWidth: 400, maxHeight: "82vh", display: "flex", flexDirection: "column", background: T.card, borderRadius: 20, border: `1px solid ${T.border}`, padding: 16, boxShadow: "0 20px 50px rgba(0,0,0,.3)" }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+          <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: T.text }}>New Chat</h3>
+          <button className="cn-icon-btn" onClick={onClose}><X size={18} color={T.textMuted} /></button>
+        </div>
+
+        <button onClick={() => { onClose(); onCreateGroup(); }} style={{ display: "flex", alignItems: "center", gap: 12, width: "100%", padding: "10px 12px", borderRadius: 12, background: "rgba(0,168,132,0.1)", color: T.text, marginBottom: 10, textAlign: "left" }}>
+          <div style={{ width: 38, height: 38, borderRadius: "50%", background: brandGradient, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+            <Users size={18} color="#fff" />
+          </div>
+          <div>
+            <p style={{ margin: 0, fontWeight: 700, fontSize: 13.5, color: green }}>Create New Group</p>
+            <p style={{ margin: 0, fontSize: 11.5, color: T.textMuted }}>Chat or call with up to 8 people</p>
+          </div>
+        </button>
+
+        <div className="cn-input-focus" style={{ display: "flex", alignItems: "center", gap: 8, background: T.bg, border: `1px solid transparent`, borderRadius: 12, padding: "8px 12px", marginBottom: 10 }}>
+          <Search size={15} color={T.textMuted} />
+          <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search people…" style={{ border: "none", outline: "none", background: "transparent", flex: 1, fontSize: 13.5, color: T.text }} />
+        </div>
+
+        <div style={{ flex: 1, overflowY: "auto" }}>
+          {loading ? (
+            <p style={{ textAlign: "center", color: T.textFaint, fontSize: 13, margin: "20px 0" }}>Loading users…</p>
+          ) : filtered.length === 0 ? (
+            <p style={{ textAlign: "center", color: T.textFaint, fontSize: 13, margin: "20px 0" }}>No users found.</p>
+          ) : (
+            filtered.map((u) => {
+              const online = presence.has(u.id);
+              return (
+                <button
+                  key={u.id}
+                  disabled={busyId === u.id}
+                  onClick={() => start(u.id)}
+                  className="cn-chat-row"
+                  style={{ margin: "2px 0", width: "100%", padding: "9px 10px" }}
+                >
+                  <Avatar name={u.name || "?"} size={40} online={online} color={u.avatarColor} avatarUrl={u.avatarUrl} />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <p style={{ margin: 0, fontWeight: 700, fontSize: 13.5, color: T.text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                      {u.name} {u.username && <span style={{ fontWeight: 500, fontSize: 11.5, color: T.textFaint }}>@{u.username}</span>}
+                    </p>
+                    <p style={{ margin: 0, fontSize: 11.5, color: online ? green : T.textMuted }}>
+                      {online ? "online now" : (u.status || "Tap to start chatting")}
+                    </p>
+                  </div>
+                </button>
+              );
+            })
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function WelcomePane({ T, me, onOpenNewChat, onOpenCreateGroup, onOpenContacts, onOpenAI, connState, onOpenLiveModal }) {
   return (
     <div className="cn-welcome" style={{ background: T.bg }}>
       <div style={{
@@ -147,7 +248,10 @@ function WelcomePane({ T, me, onOpenCreateGroup, onOpenContacts, onOpenAI, connS
         Select a conversation from the left sidebar to start chatting in real time with delivery ticks, typing indicators, HD WebRTC calls, and end-to-end encrypted Secret Chats.
       </p>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 10, justifyContent: "center", marginBottom: 26 }}>
-        <button onClick={onOpenCreateGroup} style={{ display: "inline-flex", alignItems: "center", gap: 7, background: brandGradient, color: "#fff", borderRadius: 12, padding: "11px 18px", fontSize: 13.5, fontWeight: 700, boxShadow: "0 6px 18px rgba(0,168,132,0.25)" }}>
+        <button onClick={onOpenNewChat} style={{ display: "inline-flex", alignItems: "center", gap: 7, background: brandGradient, color: "#fff", borderRadius: 12, padding: "11px 18px", fontSize: 13.5, fontWeight: 700, boxShadow: "0 6px 18px rgba(0,168,132,0.25)" }}>
+          <MessageSquare size={16} /> New Chat
+        </button>
+        <button onClick={onOpenCreateGroup} style={{ display: "inline-flex", alignItems: "center", gap: 7, background: T.card, color: T.text, border: `1px solid ${T.border}`, borderRadius: 12, padding: "11px 18px", fontSize: 13.5, fontWeight: 600 }}>
           <Plus size={16} /> New Group
         </button>
         <button onClick={onOpenContacts} style={{ display: "inline-flex", alignItems: "center", gap: 7, background: T.card, color: T.text, border: `1px solid ${T.border}`, borderRadius: 12, padding: "11px 18px", fontSize: 13.5, fontWeight: 600 }}>
@@ -1000,7 +1104,7 @@ function StatusViewerScreen({ T, userId, isMine, onBack, onDeleted }) {
 }
 
 /* ---------------- Home ---------------- */
-function HomeScreen({ T, dark, setDark, unreadAlerts = 0, presence, connState, myOnlineDevices, activeChatId, onOpenLiveModal, onOpenChat, onOpenAI, onOpenProfile, onOpenCreateGroup, onOpenVoice, me,
+function HomeScreen({ T, dark, setDark, unreadAlerts = 0, presence, connState, myOnlineDevices, activeChatId, onOpenLiveModal, onOpenNewChat, onOpenChat, onOpenAI, onOpenProfile, onOpenCreateGroup, onOpenVoice, me,
   onOpenCommunities, onOpenChannels, onOpenBusiness, onOpenEvents, onOpenNotifications, onOpenGlobalSearch, onOpenPayments,
   onOpenAssistant, onOpenTasks, onOpenNotes, onOpenContacts, onOpenStatus }) {
   const [chats, setChats] = useState([]);
@@ -1150,7 +1254,7 @@ function HomeScreen({ T, dark, setDark, unreadAlerts = 0, presence, connState, m
               {dark ? <Sun size={17} color={T.textMuted} /> : <Moon size={17} color={T.textMuted} />}
             </button>
             <button className="cn-icon-btn" title="Voice assistant" onClick={onOpenVoice}><Mic size={17} color={T.textMuted} /></button>
-            <button className="cn-icon-btn" title="New group" onClick={onOpenCreateGroup}><Plus size={19} color={T.textMuted} /></button>
+            <button className="cn-icon-btn" title="New chat or group" onClick={onOpenNewChat || onOpenCreateGroup}><Plus size={19} color={T.textMuted} /></button>
             <button title="Profile & settings" onClick={onOpenProfile} style={{ marginLeft: 4 }}><Avatar name={me?.name || "?"} size={32} color={me?.avatarColor} avatarUrl={me?.avatarUrl} /></button>
           </div>
         </div>
@@ -1215,7 +1319,10 @@ function HomeScreen({ T, dark, setDark, unreadAlerts = 0, presence, connState, m
           <div style={{ textAlign: "center", marginTop: 48, padding: "0 24px" }}>
             <MessageSquare size={32} color={T.textFaint} style={{ opacity: 0.45, marginBottom: 10 }} />
             <p style={{ margin: 0, color: T.textMuted, fontSize: 13.5, fontWeight: 600 }}>No chats found</p>
-            <p style={{ margin: "4px 0 0", color: T.textFaint, fontSize: 12 }}>Start a group or add a contact to begin chatting.</p>
+            <p style={{ margin: "4px 0 14px", color: T.textFaint, fontSize: 12 }}>Pick any user online to start chatting instantly.</p>
+            <button onClick={onOpenNewChat || onOpenCreateGroup} style={{ display: "inline-flex", alignItems: "center", gap: 6, background: brandGradient, color: "#fff", borderRadius: 11, padding: "9px 16px", fontSize: 12.5, fontWeight: 700 }}>
+              <Plus size={14} /> Start Chat
+            </button>
           </div>
         ) : (
           list.map((c) => {
@@ -5627,6 +5734,7 @@ export default function App() {
   const [connState, setConnState] = useState({ status: navigator.onLine ? "connecting" : "offline", latencyMs: null });
   const [myOnlineDevices, setMyOnlineDevices] = useState(1);
   const [liveModalOpen, setLiveModalOpen] = useState(false);
+  const [newChatOpen, setNewChatOpen] = useState(false);
   const [dbEvents, setDbEvents] = useState([]);
   const [unreadAlerts, setUnreadAlerts] = useState(0);
   const [wakingServer, setWakingServer] = useState(false);
@@ -5954,6 +6062,7 @@ export default function App() {
             activeChatId={screen === "chat" ? activeChat?.id : null}
             connState={connState} myOnlineDevices={myOnlineDevices}
             onOpenLiveModal={() => setLiveModalOpen(true)}
+            onOpenNewChat={() => setNewChatOpen(true)}
             onOpenChat={(c) => { setActiveChat(c); setScreen("chat"); }}
             onOpenAI={() => setScreen("ai")}
             onOpenProfile={() => setScreen("profile")}
@@ -5983,6 +6092,7 @@ export default function App() {
             <WelcomePane
               T={T} me={me} connState={connState}
               onOpenLiveModal={() => setLiveModalOpen(true)}
+              onOpenNewChat={() => setNewChatOpen(true)}
               onOpenCreateGroup={() => setScreen("creategroup")}
               onOpenContacts={() => setScreen("contacts")}
               onOpenAI={() => setScreen("ai")}
@@ -6146,6 +6256,15 @@ export default function App() {
       {postCallSummary && (
         <PostCallSummaryModal T={T} summary={postCallSummary} onClose={() => setPostCallSummary(null)} />
       )}
+      <NewChatModal
+        T={T}
+        open={newChatOpen}
+        onClose={() => setNewChatOpen(false)}
+        presence={presence}
+        onSelectChat={(c) => { setActiveChat(c); setScreen("chat"); }}
+        onCreateGroup={() => setScreen("creategroup")}
+        onNotify={pushToast}
+      />
       <LiveStatusModal
         T={T}
         open={liveModalOpen}
