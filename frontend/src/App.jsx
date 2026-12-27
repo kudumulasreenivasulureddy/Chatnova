@@ -1949,7 +1949,10 @@ function MessageBubble({ T, m, mine, meId, senderName, onOpenImage, onReply, onC
     }
     return editing ? (
       <input value={draft} autoFocus onChange={(e) => setDraft(e.target.value)}
-        onKeyDown={(e) => { if (e.key === "Enter") { onEdit(m.id, draft); setEditing(false); } }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") { onEdit(m.id, draft); setEditing(false); }
+          if (e.key === "Escape") { setDraft(m.text); setEditing(false); }
+        }}
         style={{ border: "none", outline: "none", borderBottom: "1px solid rgba(0,0,0,.25)", background: "transparent", fontSize: 14.2, color: T.text, width: "100%" }} />
     ) : <p style={{ margin: 0, fontSize: 14.2, lineHeight: 1.45, wordBreak: "break-word" }}>{renderTextWithMentions(m.text, T)} {m.edited && <span style={{ fontSize: 10, opacity: .6 }}>(edited)</span>}</p>;
   };
@@ -2356,7 +2359,14 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
 
   const sendText = () => {
     if (!text.trim()) return;
-    if (chat.isSecret && !keysReady) { alert(isSecretChatSupported() ? "Setting up encryption…" : "This browser doesn't support Secret Chats (needs Web Crypto + IndexedDB)."); return; }
+    if (chat.isSecret && !keysReady) {
+      onNotify?.({
+        title: "Secret Chat",
+        body: isSecretChatSupported() ? "Setting up encryption…" : "This browser doesn't support Secret Chats (needs Web Crypto + IndexedDB).",
+        tone: "warn",
+      });
+      return;
+    }
     const t = text.trim(); setText("");
     const replySnapshot = replyTo ? {
       id: replyTo.id,
@@ -2447,25 +2457,40 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
   const stopRecording = () => { mediaRecorder.current?.stop(); setRecording(false); };
 
   const editMsg = async (id, newText) => {
-    const updated = await api.editMessage(chat.id, id, newText);
-    setMessages((p) => p.map((m) => (m.id === id ? updated : m)));
+    try {
+      const updated = await api.editMessage(chat.id, id, newText);
+      setMessages((p) => p.map((m) => (m.id === id ? updated : m)));
+    } catch (e) { onNotify?.({ title: "Edit failed", body: e.message, tone: "error" }); }
   };
-  const deleteMsg = async (id) => { await api.deleteMessage(chat.id, id); setMessages((p) => p.filter((m) => m.id !== id)); };
+  const deleteMsg = async (id) => {
+    try {
+      await api.deleteMessage(chat.id, id);
+      setMessages((p) => p.filter((m) => m.id !== id));
+    } catch (e) { onNotify?.({ title: "Delete failed", body: e.message, tone: "error" }); }
+  };
   const reactMsg = async (id, emoji) => {
-    const updated = await api.reactToMessage(chat.id, id, emoji);
-    setMessages((p) => p.map((m) => (m.id === id ? updated : m)));
+    try {
+      const updated = await api.reactToMessage(chat.id, id, emoji);
+      setMessages((p) => p.map((m) => (m.id === id ? updated : m)));
+    } catch (e) { onNotify?.({ title: "Reaction failed", body: e.message, tone: "error" }); }
   };
   const starMsg = async (id, star) => {
-    const updated = await api.starMessage(chat.id, id, star);
-    setMessages((p) => p.map((m) => (m.id === id ? updated : m)));
+    try {
+      const updated = await api.starMessage(chat.id, id, star);
+      setMessages((p) => p.map((m) => (m.id === id ? updated : m)));
+    } catch (e) { onNotify?.({ title: "Star failed", body: e.message, tone: "error" }); }
   };
   const pinMsg = async (id) => {
-    await api.pinMessage(chat.id, id);
-    setPinnedMessageId(id);
+    try {
+      await api.pinMessage(chat.id, id);
+      setPinnedMessageId(id);
+    } catch (e) { onNotify?.({ title: "Pin failed", body: e.message, tone: "error" }); }
   };
   const unpinMsg = async () => {
-    await api.unpinMessage(chat.id);
-    setPinnedMessageId(null);
+    try {
+      await api.unpinMessage(chat.id);
+      setPinnedMessageId(null);
+    } catch (e) { onNotify?.({ title: "Unpin failed", body: e.message, tone: "error" }); }
   };
   const doForward = async (toChatIds) => {
     if (forwardingId) await api.forwardMessage(chat.id, forwardingId, toChatIds);
@@ -5780,7 +5805,7 @@ export default function App() {
   // Thin wrappers so the Voice Assistant (which only has a chatId from the AI's
   // intent parsing, not a full chat object) can reuse the same navigation/call logic.
   const confirmAiAction = async (actionId) => {
-    try { await api.aiConfirmAction(actionId); } catch (e) { alert(e.message); }
+    try { await api.aiConfirmAction(actionId); } catch (e) { pushToast({ title: "Action failed", body: e.message || "Could not confirm action", tone: "error" }); }
     setPendingAiAction(null);
   };
   const cancelAiAction = async (actionId) => {
