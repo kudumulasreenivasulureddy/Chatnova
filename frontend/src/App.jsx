@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import QRCode from "qrcode";
 import jsQR from "jsqr";
-import { api, getServerOrigin, setServerOrigin } from "./api.js";
+import { api, getServerOrigin, setServerOrigin, safeRandomUUID } from "./api.js";
 import { connectSocket, getSocket, disconnectSocket, subscribeConnectionState, forceReconnectSocket } from "./socket.js";
 import { subscribeCollection, setLastSeq } from "./realtimeDb.js";
 import { enqueue, flushQueue, getQueue } from "./v8/offlineQueue.js";
@@ -2683,7 +2683,7 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
   const send = async (payload) => {
     let outgoing = payload;
     let localEcho = payload; // what we show ourselves immediately, before the server round-trip
-    const clientTempId = `tmp_${crypto.randomUUID?.() || (Date.now() + Math.random())}`;
+    const clientTempId = `tmp_${safeRandomUUID()}`;
 
     if (chat.isSecret && payload.text) {
       if (!theirPublicKeyRef.current) {
@@ -5095,7 +5095,7 @@ function SendMoneyScreen({ T, onBack, prefill }) {
   const [simulateOutcome, setSimulateOutcome] = useState("success");
   const [txn, setTxn] = useState(null);
   const [error, setError] = useState("");
-  const idemRef = useRef(crypto.randomUUID());
+  const idemRef = useRef(safeRandomUUID());
 
   useEffect(() => { if (step === "recipient") api.listUsers().then(setUsers); }, [step]);
 
@@ -5514,7 +5514,7 @@ function SplitBillScreen({ T, onBack }) {
   };
 
   const payShare = async (billId) => {
-    await api.paySplitBillShare(billId, { idempotencyKey: crypto.randomUUID(), simulateOutcome: "success" });
+    await api.paySplitBillShare(billId, { idempotencyKey: safeRandomUUID(), simulateOutcome: "success" });
     setTimeout(refresh, 2000);
   };
 
