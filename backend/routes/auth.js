@@ -159,6 +159,106 @@ router.post("/verify-otp", otpVerifyLimiter, async (req, res) => {
   res.json({ accessToken, refreshToken, user, isNewDevice });
 });
 
+// POST /api/auth/firebase-exchange  { idToken, deviceId?, deviceName?, method? }
+// Verifies a Firebase Auth ID token via Google's Identity Toolkit lookup endpoint
+// (requires FIREBASE_API_KEY or VITE_FIREBASE_API_KEY env var — zero extra npm packages!)
+// and issues Chatnova's own JWT access + rotating refresh token session.
+router.post("/firebase-exchange", otpVerifyLimiter, async (req, res) => {
+  const { idToken, deviceId, deviceName, method } = req.body || {};
+  if (!idToken) return res.status(400).json({ error: "Firebase idToken is required" });
+
+  const firebaseApiKey = process.env.FIREBASE_API_KEY || process.env.VITE_FIREBASE_API_KEY || "";
+  if (!firebaseApiKey) {
+    return res.status(503).json({
+      error: "Server Firebase verification is not configured. Set FIREBASE_API_KEY in backend/.env or Render Environment.",
+    });
+  }
+
+  let fbUser = null;
+  try {
+    const verifyRes = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(firebaseApiKey)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ idToken }),
+    });
+    const verifyData = await verifyRes.json().catch(() => ({}));
+    if (!verifyRes.ok || !Array.isArray(verifyData.users) || !verifyData.users[0]) {
+      return res.status(401).json({ error: verifyData.error?.message || "Invalid or expired Firebase token" });
+    }
+    fbUser = verifyData.users[0];
+  } catch (e) {
+    return res.status(502).json({ error: `Firebase verification failed: ${e.message}` });
+  }
+
+  const normalizedPhone = fbUser.phoneNumber ? normalizePhone(fbUser.phoneNumber) : "";
+  const email = fbUser.email ? String(fbUser.email).toLowerCase() : null;
+  const uidKey = fbUser.localId;
+
+  await db.read();
+  let user = db.data.users.find((u) =>
+    (u.firebaseUid && u.firebaseUid === uidKey) ||
+    (normalizedPhone && u.phone === normalizedPhone) ||
+    (email && u.email && u.email.toLowerCase() === email)
+  );
+
+  const isNewUser = !user;
+  if (!user) {
+    user = {
+      id: "u_" + uuid().slice(0, 8),
+      phone: normalizedPhone || "",
+      email,
+      firebaseUid: uidKey,
+      authMethod: method || (normalizedPhone ? "phone" : "email"),
+      name: fbUser.displayName || (email ? email.split("@")[0] : `User ${normalizedPhone.slice(-4)}`),
+      avatarColor: "#00A884",
+      avatarUrl: fbUser.photoUrl || null,
+      status: "",
+      lastSeen: Date.now(),
+      createdAt: Date.now(),
+      privacySettings: {
+        lastSeen: "everyone", onlineStatus: "everyone", profilePhoto: "everyone", about: "everyone",
+        readReceipts: "everyone", typingIndicator: "everyone",
+        whoCanAddToGroups: "everyone", whoCanCall: "everyone", whoCanMessage: "everyone",
+      },
+      appLock: { enabled: false, pinHash: null, pinSalt: null, autoLockMinutes: 1 },
+      webauthnCredentials: [],
+    };
+    db.data.users.push(user);
+  } else {
+    if (!user.firebaseUid) user.firebaseUid = uidKey;
+    if (email && !user.email) user.email = email;
+    if (normalizedPhone && !user.phone) user.phone = normalizedPhone;
+    user.lastSeen = Date.now();
+  }
+
+  const finalDeviceId = deviceId || uuid();
+  db.data.sessions ||= [];
+  const isNewDevice = isNewUser || !db.data.sessions.some((s) => s.userId === user.id && s.deviceId === finalDeviceId);
+
+  db.data.loginHistory ||= [];
+  db.data.loginHistory.push({
+    id: uuid(), userId: user.id, deviceId: finalDeviceId,
+    deviceName: deviceName || "Unknown device", isNewDevice,
+    userAgent: req.headers["user-agent"] || "",
+    ip: req.ip, time: Date.now(),
+  });
+  await db.write();
+
+  const accessToken = signAccessToken(user.id, finalDeviceId);
+  const { refreshToken } = await createSession(user.id, {
+    deviceId: finalDeviceId,
+    deviceName: deviceName || "Unknown device",
+    userAgent: req.headers["user-agent"] || "",
+  });
+
+  const io = req.app.get("io");
+  if (io && isNewDevice && !isNewUser) {
+    io.to(`user:${user.id}`).emit("security:new-device-login", { deviceName: deviceName || "Unknown device", time: Date.now() });
+  }
+
+  res.json({ accessToken, refreshToken, user, isNewDevice, provider: "firebase" });
+});
+
 // POST /api/auth/refresh  { refreshToken }
 // Access tokens are short-lived (15m); the client calls this silently to get a new one
 // without forcing the user to re-enter an OTP. Refresh tokens ROTATE on every use

@@ -22,6 +22,25 @@ import { enqueue, flushQueue, getQueue } from "./v8/offlineQueue.js";
 import { CallManager } from "./webrtc.js";
 import { FILTERS, BACKGROUNDS, FACE_FILTERS } from "./videoEffects.js";
 import { getOrCreateKeypair, encryptForChat, decryptFromChat, isSecretChatSupported } from "./crypto.js";
+import {
+  OTP_PROVIDER,
+  getActiveAuthMode,
+  isFirebaseConfigured,
+  sendPhoneOtp,
+  verifyPhoneOtp,
+  signInWithGoogle,
+  signInWithEmail,
+} from "./services/authService.js";
+import {
+  buildInviteLink,
+  buildInviteMessage,
+  getSmsInviteUrl,
+  getWhatsAppInviteUrl,
+  copyInviteText,
+  shareInvite,
+  openInstagramInvite,
+  sendAutomatedInvite,
+} from "./services/inviteService.js";
 
 /* ---------------- Theme ---------------- */
 const themes = {
@@ -158,33 +177,25 @@ function captureInviteParam() {
   } catch {}
 }
 
-function buildInviteLink(inviterPhone, inviterName, customOrigin = null) {
-  const origin = customOrigin ? String(customOrigin).replace(/\/+$/, "") : window.location.origin;
-  const basePath = customOrigin ? "/" : (window.location.pathname.endsWith("/") ? window.location.pathname : "/");
-  const qs = new URLSearchParams({ connect: inviterPhone || "", from: inviterName || "Friend" }).toString();
-  return `${origin}${basePath}?${qs}`;
-}
-
-function buildInviteMessage(inviterName, link) {
-  return `Hey! Let's chat on Chatnova. Tap this link to install or connect directly with ${inviterName || "me"}: ${link}`;
-}
-
 function InviteOptionsCard({ T, invite, onNotify, onDone }) {
   const [sendingSms, setSendingSms] = useState(false);
   const [smsSent, setSmsSent] = useState(Boolean(invite.smsSent));
   const [smsError, setSmsError] = useState(invite.smsError || "");
 
-  const link = invite.inviteUrl || buildInviteLink(invite.inviterPhone, invite.inviterName, invite.appPublicUrl);
-  const message = buildInviteMessage(invite.inviterName, link);
-  const encodedMsg = encodeURIComponent(message);
-  const smsHref = `sms:+91${invite.phone}?body=${encodedMsg}`;
-  const waHref = `https://wa.me/91${invite.phone}?text=${encodedMsg}`;
+  const link = invite.inviteUrl || buildInviteLink({
+    inviterPhone: invite.inviterPhone,
+    inviterName: invite.inviterName,
+    baseUrl: invite.appPublicUrl,
+  });
+  const message = buildInviteMessage({ inviterName: invite.inviterName, link });
+  const smsHref = getSmsInviteUrl(invite.phone, message);
+  const waHref = getWhatsAppInviteUrl(invite.phone, message);
 
   const sendDirectSms = async () => {
     setSendingSms(true);
     setSmsError("");
     try {
-      const res = await api.connectByPhone(invite.phone, invite.savedName, { sendSms: true, inviteOrigin: invite.appPublicUrl || window.location.origin });
+      const res = await sendAutomatedInvite(invite.phone, invite.savedName, invite.appPublicUrl || window.location.origin);
       if (res.smsSent) {
         setSmsSent(true);
         onNotify?.({ title: "SMS Sent!", body: `Invite sent to +91 ${invite.phone} via ${res.smsProvider}.`, tone: "success" });
@@ -198,27 +209,32 @@ function InviteOptionsCard({ T, invite, onNotify, onDone }) {
     }
   };
 
-  const copyText = async (txt, label = "Invite copied") => {
+  const handleCopy = async (txt, label = "Invite copied") => {
     try {
-      await navigator.clipboard.writeText(txt);
+      await copyInviteText(txt);
       onNotify?.({ title: label, body: "Ready to paste and send!", tone: "success" });
     } catch {
       onNotify?.({ title: "Copy failed", body: "Please copy the link manually.", tone: "error" });
     }
   };
 
-  const openInstagram = async () => {
-    await copyText(message, "Invite copied for Instagram");
-    window.open("https://www.instagram.com/direct/inbox/", "_blank", "noopener,noreferrer");
+  const handleInstagram = async () => {
+    try {
+      await openInstagramInvite(message);
+      onNotify?.({ title: "Invite copied for Instagram", body: "Ready to paste in DM!", tone: "success" });
+    } catch {
+      onNotify?.({ title: "Copy failed", body: "Please copy the link manually.", tone: "error" });
+    }
   };
 
-  const nativeShare = async () => {
-    if (navigator.share) {
-      try {
-        await navigator.share({ title: "Join me on Chatnova", text: message, url: link });
-      } catch {}
-    } else {
-      await copyText(message);
+  const handleNativeShare = async () => {
+    try {
+      const res = await shareInvite({ title: "Join me on Chatnova", message, link });
+      if (res.method === "clipboard") {
+        onNotify?.({ title: "Invite copied", body: "Share link copied for desktop!", tone: "success" });
+      }
+    } catch {
+      onNotify?.({ title: "Share failed", body: "Please copy the link manually.", tone: "error" });
     }
   };
 
@@ -253,17 +269,17 @@ function InviteOptionsCard({ T, invite, onNotify, onDone }) {
         <a href={waHref} target="_blank" rel="noopener noreferrer" style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, background: "#16A34A", color: "#fff", borderRadius: 10, padding: "9px 8px", fontSize: 12, fontWeight: 700, textDecoration: "none" }}>
           <Send size={14} /> WhatsApp
         </a>
-        <button onClick={openInstagram} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, background: "linear-gradient(135deg,#F58529,#DD2A7B,#8134AF)", color: "#fff", borderRadius: 10, padding: "9px 8px", fontSize: 12, fontWeight: 700 }}>
+        <button onClick={handleInstagram} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, background: "linear-gradient(135deg,#F58529,#DD2A7B,#8134AF)", color: "#fff", borderRadius: 10, padding: "9px 8px", fontSize: 12, fontWeight: 700 }}>
           <Copy size={14} /> Instagram DM
         </button>
-        <button onClick={nativeShare} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, background: T.card, border: `1px solid ${T.border}`, color: T.text, borderRadius: 10, padding: "9px 8px", fontSize: 12, fontWeight: 700 }}>
+        <button onClick={handleNativeShare} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, background: T.card, border: `1px solid ${T.border}`, color: T.text, borderRadius: 10, padding: "9px 8px", fontSize: 12, fontWeight: 700 }}>
           <Forward size={14} /> Share
         </button>
       </div>
 
       <div style={{ display: "flex", gap: 6 }}>
         <input readOnly value={link} style={{ flex: 1, minWidth: 0, fontSize: 11, background: T.card, border: `1px solid ${T.border}`, borderRadius: 8, padding: "6px 8px", color: T.textMuted }} />
-        <button onClick={() => copyText(link, "Link copied")} style={{ background: brandGradient, color: "#fff", borderRadius: 8, padding: "6px 10px", fontSize: 11.5, fontWeight: 700 }}>
+        <button onClick={() => handleCopy(link, "Link copied")} style={{ background: brandGradient, color: "#fff", borderRadius: 8, padding: "6px 10px", fontSize: 11.5, fontWeight: 700 }}>
           Copy
         </button>
       </div>
@@ -817,17 +833,29 @@ function LoginScreen({ T, onLoggedIn }) {
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [country, setCountry] = useState({ flag: "🇮🇳", name: "India", dial: "+91" });
+  const [country, setCountry] = useState({ iso: "IN", name: "India", dial: "+91" });
   const [countryOpen, setCountryOpen] = useState(false);
-  const [otpMode, setOtpMode] = useState("demo");
-  const [otpLength, setOtpLength] = useState(4);
-  const [smsProvider, setSmsProvider] = useState("demo");
+  const activeAuthMode = getActiveAuthMode();
+  const firebaseReady = isFirebaseConfigured();
+  const [otpMode, setOtpMode] = useState(activeAuthMode === "firebase" ? "sms" : "demo");
+  const [otpLength, setOtpLength] = useState(activeAuthMode === "firebase" ? 6 : 4);
+  const [smsProvider, setSmsProvider] = useState(activeAuthMode === "firebase" ? "firebase" : "demo");
   const [resendSec, setResendSec] = useState(0);
+  const [emailOpen, setEmailOpen] = useState(false);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [createAccount, setCreateAccount] = useState(false);
   const isHostedStatic = window.location.hostname.endsWith("github.io");
   const [serverOpen, setServerOpen] = useState(() => isHostedStatic && !getServerOrigin());
   const [serverUrl, setServerUrl] = useState(() => getServerOrigin());
 
   useEffect(() => {
+    if (activeAuthMode === "firebase") {
+      setOtpMode("sms");
+      setSmsProvider("firebase");
+      setOtpLength(6);
+      return;
+    }
     api.getSmsStatus()
       .then((st) => {
         setOtpMode(st.mode || "demo");
@@ -835,7 +863,7 @@ function LoginScreen({ T, onLoggedIn }) {
         setOtpLength(st.otpLength === 6 ? 6 : 4);
       })
       .catch(() => {});
-  }, [serverUrl]);
+  }, [serverUrl, activeAuthMode]);
 
   useEffect(() => {
     if (resendSec <= 0) return;
@@ -854,20 +882,26 @@ function LoginScreen({ T, onLoggedIn }) {
   // but only India is wired end-to-end right now; other countries show a note instead
   // of silently accepting a number the backend can't actually verify.
   const COUNTRIES = [
-    { flag: "🇮🇳", name: "India", dial: "+91" },
-    { flag: "🇺🇸", name: "United States", dial: "+1" },
-    { flag: "🇬🇧", name: "United Kingdom", dial: "+44" },
-    { flag: "🇦🇺", name: "Australia", dial: "+61" },
-    { flag: "🇦🇪", name: "UAE", dial: "+971" },
-    { flag: "🇸🇬", name: "Singapore", dial: "+65" },
+    { iso: "IN", name: "India", dial: "+91" },
+    { iso: "US", name: "United States", dial: "+1" },
+    { iso: "GB", name: "United Kingdom", dial: "+44" },
+    { iso: "AU", name: "Australia", dial: "+61" },
+    { iso: "AE", name: "UAE", dial: "+971" },
+    { iso: "SG", name: "Singapore", dial: "+65" },
   ];
+
+  const finishLogin = (data) => {
+    localStorage.setItem("pc_access_token", data.accessToken);
+    localStorage.setItem("pc_refresh_token", data.refreshToken);
+    onLoggedIn(data.user);
+  };
 
   const sendOtp = async () => {
     setError(""); setBusy(true);
     try {
-      const res = await api.sendOtp(phone);
+      const res = await sendPhoneOtp(phone, { recaptchaContainerId: "cn-recaptcha-container" });
       if (res.mode) setOtpMode(res.mode);
-      if (res.provider) setSmsProvider(res.provider);
+      if (res.smsProvider) setSmsProvider(res.smsProvider);
       if (res.otpLength === 6 || res.otpLength === 4) setOtpLength(res.otpLength);
       setStep("otp");
       setResendSec(30);
@@ -878,10 +912,24 @@ function LoginScreen({ T, onLoggedIn }) {
   const verify = async () => {
     setError(""); setBusy(true);
     try {
-      const { accessToken, refreshToken, user } = await api.verifyOtp(phone, code);
-      localStorage.setItem("pc_access_token", accessToken);
-      localStorage.setItem("pc_refresh_token", refreshToken);
-      onLoggedIn(user);
+      const data = await verifyPhoneOtp(phone, code);
+      finishLogin(data);
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  };
+  const handleGoogleLogin = async () => {
+    setError(""); setBusy(true);
+    try {
+      const data = await signInWithGoogle();
+      finishLogin(data);
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  };
+  const handleEmailLogin = async () => {
+    setError(""); setBusy(true);
+    try {
+      const data = await signInWithEmail(email, password, { createAccount });
+      finishLogin(data);
     } catch (e) { setError(e.message); }
     finally { setBusy(false); }
   };
@@ -916,20 +964,24 @@ function LoginScreen({ T, onLoggedIn }) {
                 ? `We'll send a real ${otpLength}-digit SMS OTP via ${smsProvider} to your phone number.`
                 : otpMode === "unconfigured"
                   ? "Real SMS OTP is required on this server — add your SMS provider keys in Environment variables."
-                  : "Connect instantly across phones and laptops. Demo OTP is 1234 until an SMS provider key is added.")
+                  : OTP_PROVIDER === "firebase" && !firebaseReady
+                    ? "Firebase Phone Auth not configured yet — running in free demo mode (OTP: 1234)."
+                    : "Connect instantly across phones and laptops. Demo OTP is 1234 until an SMS provider key is added.")
             : (otpMode === "sms"
                 ? `Enter the ${otpLength}-digit OTP sent by SMS to ${country.dial} ${phone}.`
                 : `Enter the ${otpLength}-digit code for ${country.dial} ${phone} (demo: 1234)`)}
         </p>
 
+        <div id="cn-recaptcha-container" />
+
         {step === "phone" ? (
           <>
             <div style={{ position: "relative", marginTop: 20 }}>
               <button onClick={() => setCountryOpen((v) => !v)} style={{
-                display: "flex", alignItems: "center", gap: 8, width: "100%", border: `1px solid ${T.border}`,
+                display: "flex", alignItems: "center", gap: 10, width: "100%", border: `1px solid ${T.border}`,
                 borderRadius: 14, padding: "12px 14px", marginBottom: 10, background: T.bg,
               }}>
-                <span style={{ fontSize: 18 }}>{country.flag}</span>
+                <span style={{ fontSize: 10.5, fontWeight: 800, color: "#fff", background: brandGradient, borderRadius: 6, padding: "3px 6px", letterSpacing: 0.4 }}>{country.iso}</span>
                 <span style={{ flex: 1, textAlign: "left", fontSize: 13.5, fontWeight: 600, color: T.text }}>{country.name}</span>
                 <span style={{ fontSize: 13.5, fontWeight: 600, color: T.textMuted }}>{country.dial}</span>
                 <ChevronRight size={14} color={T.textMuted} style={{ transform: countryOpen ? "rotate(90deg)" : "rotate(0deg)", transition: "transform .15s" }} />
@@ -941,7 +993,7 @@ function LoginScreen({ T, onLoggedIn }) {
                       display: "flex", alignItems: "center", gap: 10, width: "100%", padding: "11px 14px",
                       background: country.dial === c.dial ? T.bg : "transparent",
                     }}>
-                      <span style={{ fontSize: 17 }}>{c.flag}</span>
+                      <span style={{ fontSize: 10, fontWeight: 800, color: T.text, background: T.border, borderRadius: 5, padding: "2px 5px" }}>{c.iso}</span>
                       <span style={{ flex: 1, textAlign: "left", fontSize: 13, color: T.text }}>{c.name}</span>
                       <span style={{ fontSize: 12.5, color: T.textMuted }}>{c.dial}</span>
                     </button>
@@ -966,6 +1018,52 @@ function LoginScreen({ T, onLoggedIn }) {
               style={{ marginTop: 18, width: "100%", background: (phone.length < 10 || country.dial !== "+91") ? T.border : brandGradient, color: "#fff", borderRadius: 14, padding: 14, fontWeight: 700, fontSize: 14.5, boxShadow: (phone.length < 10 || country.dial !== "+91") ? "none" : "0 8px 20px rgba(0,168,132,0.28)" }}>
               {busy ? "Sending code…" : "Continue"}
             </button>
+
+            <div style={{ display: "flex", alignItems: "center", gap: 10, margin: "14px 0 10px" }}>
+              <div style={{ flex: 1, height: 1, background: T.border }} />
+              <span style={{ fontSize: 10.5, fontWeight: 600, color: T.textFaint }}>OR</span>
+              <div style={{ flex: 1, height: 1, background: T.border }} />
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              <button onClick={handleGoogleLogin} disabled={busy}
+                style={{ border: `1px solid ${T.border}`, background: T.bg, color: T.text, borderRadius: 12, padding: "10px 10px", fontSize: 12.5, fontWeight: 700 }}>
+                Google Sign-In
+              </button>
+              <button onClick={() => { setEmailOpen((v) => !v); setError(""); }} disabled={busy}
+                style={{ border: `1px solid ${emailOpen ? green : T.border}`, background: T.bg, color: T.text, borderRadius: 12, padding: "10px 10px", fontSize: 12.5, fontWeight: 700 }}>
+                Email Login
+              </button>
+            </div>
+
+            {emailOpen && (
+              <div style={{ marginTop: 10, padding: 12, borderRadius: 12, background: T.bg, border: `1px solid ${T.border}` }}>
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  style={{ width: "100%", border: `1px solid ${T.border}`, borderRadius: 10, padding: "9px 11px", fontSize: 13, background: T.card, color: T.text, marginBottom: 8 }}
+                />
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && email && password && handleEmailLogin()}
+                  placeholder="Password"
+                  style={{ width: "100%", border: `1px solid ${T.border}`, borderRadius: 10, padding: "9px 11px", fontSize: 13, background: T.card, color: T.text, marginBottom: 8 }}
+                />
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                  <button onClick={() => setCreateAccount((v) => !v)} style={{ fontSize: 11.5, fontWeight: 600, color: T.textMuted }}>
+                    {createAccount ? "Have an account? Sign in" : "New? Create account"}
+                  </button>
+                  <button onClick={handleEmailLogin} disabled={busy || !email || !password}
+                    style={{ background: brandGradient, color: "#fff", borderRadius: 10, padding: "8px 14px", fontSize: 12.5, fontWeight: 700 }}>
+                    {createAccount ? "Sign Up" : "Sign In"}
+                  </button>
+                </div>
+              </div>
+            )}
           </>
         ) : (
           <>
@@ -996,7 +1094,12 @@ function LoginScreen({ T, onLoggedIn }) {
         {error && <p style={{ color: "#EF4444", fontSize: 12.5, marginTop: 10, fontWeight: 500 }}>{error}</p>}
 
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 18 }}>
-          {["WebSocket Live", "SQLite WAL", "E2EE Chats", "HD Calls"].map((tag) => (
+          {[
+            `Auth: ${activeAuthMode === "firebase" ? "Firebase" : (OTP_PROVIDER === "firebase" ? "Demo (FB unset)" : "Custom API")}`,
+            "WebSocket Live",
+            "SQLite WAL",
+            "HD Calls",
+          ].map((tag) => (
             <span key={tag} style={{ fontSize: 10.5, fontWeight: 600, color: T.textMuted, background: T.bg, borderRadius: 999, padding: "4px 9px" }}>{tag}</span>
           ))}
         </div>

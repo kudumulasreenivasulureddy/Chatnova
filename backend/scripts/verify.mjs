@@ -42,6 +42,13 @@ try {
   const smsStatus = await (await fetch(`${BASE}/api/auth/sms-status`)).json();
   assert(typeof smsStatus.configured === "boolean" && smsStatus.mode, `GET /api/auth/sms-status (${smsStatus.mode})`);
 
+  const fbEmpty = await fetch(`${BASE}/api/auth/firebase-exchange`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  assert(fbEmpty.status === 400, "POST /api/auth/firebase-exchange rejects missing idToken (400)");
+
   await fetch(`${BASE}/api/auth/send-otp`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

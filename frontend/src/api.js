@@ -98,6 +98,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ phone, code, name, deviceId: getDeviceId(), deviceName: getDeviceName() }),
     }),
+  exchangeFirebaseToken: (idToken, extra = {}) =>
+    request("/auth/firebase-exchange", {
+      method: "POST",
+      body: JSON.stringify({ idToken, deviceId: getDeviceId(), deviceName: getDeviceName(), ...extra }),
+    }),
 
   getChats: () => request("/chats"),
   getChat: (chatId) => request(`/chats/${chatId}`),
