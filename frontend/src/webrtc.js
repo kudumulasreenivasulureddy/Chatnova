@@ -20,13 +20,23 @@ export class CallManager {
     this.screenStream = null;
     this.isScreenSharing = false;
     this.peers = new Map(); // userId -> RTCPeerConnection
+    this.pendingIce = new Map(); // userId -> RTCIceCandidateInit[]
   }
 
   async startLocalMedia(callType) {
-    this.localStream = await navigator.mediaDevices.getUserMedia({
-      audio: true,
-      video: callType === "video",
-    });
+    try {
+      this.localStream = await navigator.mediaDevices.getUserMedia({
+        audio: true,
+        video: callType === "video",
+      });
+    } catch (err) {
+      // Fallback to audio-only if a video device is unavailable or blocked
+      if (callType === "video") {
+        this.localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      } else {
+        throw err;
+      }
+    }
     this.onLocalStream?.(this.localStream);
     return this.localStream;
   }
@@ -64,10 +74,22 @@ export class CallManager {
     this.socket.emit("webrtc:offer", { callId: this.callId, toUserId: remoteUserId, sdp: offer });
   }
 
+  async _flushIce(userId) {
+    const pc = this.peers.get(userId);
+    const queued = this.pendingIce.get(userId);
+    if (!pc || !pc.remoteDescription || !queued?.length) return;
+    this.pendingIce.delete(userId);
+    for (const c of queued) {
+      try { await pc.addIceCandidate(new RTCIceCandidate(c)); }
+      catch (e) { console.warn("Failed to add queued ICE candidate", e); }
+    }
+  }
+
   // Called when a new participant joins and sends me an offer (I am the "answerer").
   async handleOffer(fromUserId, sdp) {
     const pc = this.peers.get(fromUserId) || this._createPeerConnection(fromUserId);
     await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+    await this._flushIce(fromUserId);
     const answer = await pc.createAnswer();
     await pc.setLocalDescription(answer);
     this.socket.emit("webrtc:answer", { callId: this.callId, toUserId: fromUserId, sdp: answer });
@@ -75,15 +97,23 @@ export class CallManager {
 
   async handleAnswer(fromUserId, sdp) {
     const pc = this.peers.get(fromUserId);
-    if (pc) await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+    if (pc) {
+      await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+      await this._flushIce(fromUserId);
+    }
   }
 
   async handleIceCandidate(fromUserId, candidate) {
+    if (!candidate) return;
     const pc = this.peers.get(fromUserId);
-    if (pc && candidate) {
-      try { await pc.addIceCandidate(new RTCIceCandidate(candidate)); }
-      catch (e) { console.warn("Failed to add ICE candidate", e); }
+    if (!pc || !pc.remoteDescription) {
+      const list = this.pendingIce.get(fromUserId) || [];
+      list.push(candidate);
+      this.pendingIce.set(fromUserId, list);
+      return;
     }
+    try { await pc.addIceCandidate(new RTCIceCandidate(candidate)); }
+    catch (e) { console.warn("Failed to add ICE candidate", e); }
   }
 
   toggleMute() {
@@ -167,12 +197,14 @@ export class CallManager {
     const pc = this.peers.get(userId);
     pc?.close();
     this.peers.delete(userId);
+    this.pendingIce.delete(userId);
     this.onParticipantLeft?.(userId);
   }
 
   endCall() {
     this.peers.forEach((pc) => pc.close());
     this.peers.clear();
+    this.pendingIce.clear();
     this.effectsProcessor?.stop();
     this.localStream?.getTracks().forEach((t) => t.stop());
     this.screenStream?.getTracks().forEach((t) => t.stop());

@@ -3589,7 +3589,7 @@ function AIToolsPanel({ T, chat, onClose, onUseText }) {
 }
 
 /* ---------------- Call screen (Voice/Video/Group + Screen Share) ---------------- */
-function CallScreen({ T, call, me, participantsInfo, onEnd }) {
+function CallScreen({ T, call, me, participantsInfo, onEnd, onNotify }) {
   // call: { callId, chatId, callType, isGroup, groupName, existingParticipants: [userId] }
   const [callManager, setCallManager] = useState(null);
   const [localStream, setLocalStream] = useState(null);
@@ -3601,55 +3601,113 @@ function CallScreen({ T, call, me, participantsInfo, onEnd }) {
   const [effectsOpen, setEffectsOpen] = useState(false);
   const [activeEffect, setActiveEffect] = useState("none");
   const [effectBusy, setEffectBusy] = useState(false);
+  const [connHint, setConnHint] = useState("Connecting…");
   const localVideoRef = useRef(null);
 
   useEffect(() => {
-    let manager;
+    let manager = null;
     let cancelled = false;
+    const socket = getSocket();
+    if (!socket) {
+      onNotify?.({ title: "Call unavailable", body: "Not connected to real-time server.", tone: "error" });
+      onEnd();
+      return;
+    }
+
+    // Buffer WebRTC signals that arrive while getIceServers() or getUserMedia() is still pending
+    // so offers/ICE candidates are never silently dropped during call setup!
+    const earlyOffers = [];
+    const earlyAnswers = [];
+    const earlyIce = [];
+
+    const onOffer = (evt) => {
+      if (evt.callId !== call.callId) return;
+      if (manager) manager.handleOffer(evt.fromUserId, evt.sdp).catch(() => {});
+      else earlyOffers.push(evt);
+    };
+    const onAnswer = (evt) => {
+      if (evt.callId !== call.callId) return;
+      if (manager) manager.handleAnswer(evt.fromUserId, evt.sdp).catch(() => {});
+      else earlyAnswers.push(evt);
+    };
+    const onIce = (evt) => {
+      if (evt.callId !== call.callId) return;
+      if (manager) manager.handleIceCandidate(evt.fromUserId, evt.candidate).catch(() => {});
+      else earlyIce.push(evt);
+    };
+    const onLeft = ({ callId: cid, userId }) => {
+      if (cid !== call.callId) return;
+      setRemoteStreams((p) => { const n = { ...p }; delete n[userId]; return n; });
+      if (!call.isGroup) {
+        onNotify?.({ title: "Call ended", body: "The other person left the call.", tone: "info" });
+        onEnd();
+      }
+    };
+    const onRejected = ({ callId: cid }) => {
+      if (cid !== call.callId || call.isGroup) return;
+      onNotify?.({ title: "Call declined", body: "The other person declined the call.", tone: "warn" });
+      onEnd();
+    };
+
+    // Register listeners SYNCHRONOUSLY before any await!
+    socket.on("webrtc:offer", onOffer);
+    socket.on("webrtc:answer", onAnswer);
+    socket.on("webrtc:ice-candidate", onIce);
+    socket.on("call:participant-left", onLeft);
+    socket.on("call:rejected", onRejected);
 
     (async () => {
-      const { iceServers } = await api.getIceServers();
-      const socket = getSocket();
+      try {
+        const { iceServers } = await api.getIceServers();
+        if (cancelled) return;
 
-      manager = new CallManager({
-        socket, callId: call.callId, iceServers,
-        onLocalStream: (stream) => { if (!cancelled) setLocalStream(stream); },
-        onRemoteStream: (userId, stream) => { if (!cancelled) setRemoteStreams((p) => ({ ...p, [userId]: stream })); },
-        onParticipantLeft: (userId) => { if (!cancelled) setRemoteStreams((p) => { const n = { ...p }; delete n[userId]; return n; }); },
-      });
+        const m = new CallManager({
+          socket, callId: call.callId, iceServers,
+          onLocalStream: (stream) => { if (!cancelled) setLocalStream(stream); },
+          onRemoteStream: (userId, stream) => {
+            if (!cancelled) {
+              setConnHint("");
+              setRemoteStreams((p) => ({ ...p, [userId]: stream }));
+            }
+          },
+          onParticipantLeft: (userId) => { if (!cancelled) setRemoteStreams((p) => { const n = { ...p }; delete n[userId]; return n; }); },
+        });
 
-      await manager.startLocalMedia(call.callType);
-      if (cancelled) return;
-      setCallManager(manager);
+        await m.startLocalMedia(call.callType);
+        if (cancelled) { m.endCall(); return; }
 
-      // Connect to everyone already in the call (mesh topology).
-      (call.existingParticipants || []).forEach((uid) => manager.connectTo(uid));
+        manager = m;
+        setCallManager(m);
+        setConnHint((call.existingParticipants || []).length > 0 ? "Connecting peer…" : "Ringing…");
 
-      const onOffer = ({ fromUserId, sdp }) => manager.handleOffer(fromUserId, sdp);
-      const onAnswer = ({ fromUserId, sdp }) => manager.handleAnswer(fromUserId, sdp);
-      const onIce = ({ fromUserId, candidate }) => manager.handleIceCandidate(fromUserId, candidate);
-      // NOTE: existing participants do NOT call connectTo() here — only the newly-joining
-      // participant initiates offers (via the `existingParticipants` loop above). If both
-      // sides tried to offer simultaneously we'd get SDP glare. Existing participants just
-      // wait for the incoming offer, which lazily creates their side of the peer connection.
-      const onLeft = ({ userId }) => setRemoteStreams((p) => { const n = { ...p }; delete n[userId]; return n; });
+        // Flush any buffered WebRTC signals that arrived before media was ready
+        for (const o of earlyOffers) await m.handleOffer(o.fromUserId, o.sdp).catch(() => {});
+        for (const a of earlyAnswers) await m.handleAnswer(a.fromUserId, a.sdp).catch(() => {});
+        for (const c of earlyIce) await m.handleIceCandidate(c.fromUserId, c.candidate).catch(() => {});
 
-      socket.on("webrtc:offer", onOffer);
-      socket.on("webrtc:answer", onAnswer);
-      socket.on("webrtc:ice-candidate", onIce);
-      socket.on("call:participant-left", onLeft);
-
-      manager._cleanupListeners = () => {
-        socket.off("webrtc:offer", onOffer);
-        socket.off("webrtc:answer", onAnswer);
-        socket.off("webrtc:ice-candidate", onIce);
-        socket.off("call:participant-left", onLeft);
-      };
+        // Connect to everyone already in the call (mesh topology).
+        (call.existingParticipants || []).forEach((uid) => m.connectTo(uid).catch(() => {}));
+      } catch (e) {
+        if (!cancelled) {
+          onNotify?.({
+            title: "Microphone / Camera error",
+            body: e?.message || "Allow microphone/camera access in your browser to place calls.",
+            tone: "error",
+            durationMs: 6000,
+          });
+          socket.emit("call:end", { callId: call.callId });
+          onEnd();
+        }
+      }
     })();
 
     return () => {
       cancelled = true;
-      manager?._cleanupListeners?.();
+      socket.off("webrtc:offer", onOffer);
+      socket.off("webrtc:answer", onAnswer);
+      socket.off("webrtc:ice-candidate", onIce);
+      socket.off("call:participant-left", onLeft);
+      socket.off("call:rejected", onRejected);
       manager?.endCall();
     };
   }, [call.callId]);
@@ -3693,9 +3751,9 @@ function CallScreen({ T, call, me, participantsInfo, onEnd }) {
   const otherPersonName = Object.values(participantsInfo || {})[0]?.name;
 
   return (
-    <div style={{ position: "absolute", inset: 0, background: "linear-gradient(180deg, #0B141A 0%, #111B21 100%)", display: "flex", flexDirection: "column", zIndex: 20 }}>
-      <div style={{ textAlign: "center", padding: "20px 0 8px", color: "rgba(255,255,255,.6)", fontSize: 12, fontWeight: 600 }}>
-        {call.callType === "video" ? "Video call" : "Voice call"} · {mm}:{ss}
+    <div style={{ position: "fixed", inset: 0, background: "linear-gradient(180deg, #0B141A 0%, #111B21 100%)", display: "flex", flexDirection: "column", zIndex: 110 }}>
+      <div style={{ textAlign: "center", padding: "20px 0 8px", color: "rgba(255,255,255,.75)", fontSize: 12.5, fontWeight: 600 }}>
+        {call.callType === "video" ? "Video call" : "Voice call"} · {connHint || `${mm}:${ss}`}
         {sharingScreen && <span style={{ marginLeft: 8, color: "#7C6FE0" }}>· Sharing screen</span>}
       </div>
 
@@ -3930,7 +3988,7 @@ function VoiceAssistantModal({ T, onClose, onOpenChat, onStartCall }) {
 function IncomingCallModal({ T, incoming, onAccept, onReject }) {
   if (!incoming) return null;
   return (
-    <div style={{ position: "absolute", inset: 0, background: "rgba(0,0,0,.75)", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", zIndex: 30 }}>
+    <div style={{ position: "fixed", inset: 0, background: "rgba(11,20,26,.88)", backdropFilter: "blur(8px)", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", zIndex: 120 }}>
       <Avatar name={incoming.isGroup ? incoming.groupName : incoming.fromName} size={90} />
       <p style={{ color: "#fff", fontWeight: 700, fontSize: 17, marginTop: 14 }}>{incoming.isGroup ? incoming.groupName : incoming.fromName}</p>
       <p style={{ color: "rgba(255,255,255,.6)", fontSize: 12.5, marginTop: 2 }}>
@@ -6234,15 +6292,20 @@ export default function App() {
       participantsInfo[chat.otherUser.id] = chat.otherUser;
     }
 
+    const cleanup = () => {
+      socket.off("call:ringing", onRinging);
+      socket.off("call:error", cleanup);
+    };
     const onRinging = ({ callId }) => {
       setActiveCall({
         callId, chatId: chat.id, callType,
         isGroup: chat.type === "group", groupName: chat.name,
         existingParticipants: [], participantsInfo,
       });
-      socket.off("call:ringing", onRinging);
+      cleanup();
     };
     socket.on("call:ringing", onRinging);
+    socket.on("call:error", cleanup);
     socket.emit("call:invite", { chatId: chat.id, callType });
   };
 
@@ -6536,6 +6599,7 @@ export default function App() {
         <CallScreen
           T={T} call={activeCall} me={me}
           participantsInfo={activeCall.participantsInfo}
+          onNotify={pushToast}
           onEnd={() => endActiveCall()}
         />
       )}
