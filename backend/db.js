@@ -132,7 +132,8 @@ export async function initDB() {
     if (bootstrap && !bootstrap.adminRole) bootstrap.adminRole = "super_admin";
   }
 
-  if (db.data.users.length === 0) {
+  const shouldSeedDemo = String(process.env.SEED_DEMO_DATA || "true").toLowerCase() !== "false";
+  if (db.data.users.length === 0 && shouldSeedDemo) {
     const me = { id: "u_me", phone: "9876543210", name: "You", avatarColor: "#25D366", status: "" };
     const ananya = { id: "u_ananya", phone: "9000000001", name: "Ananya Rao", avatarColor: "#D9A441", status: "Busy" };
     const karthik = { id: "u_karthik", phone: "9000000002", name: "Karthik", avatarColor: "#7C6FE0", status: "" };

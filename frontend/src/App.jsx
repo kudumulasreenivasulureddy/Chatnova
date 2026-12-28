@@ -820,7 +820,9 @@ function LoginScreen({ T, onLoggedIn }) {
   const [country, setCountry] = useState({ flag: "🇮🇳", name: "India", dial: "+91" });
   const [countryOpen, setCountryOpen] = useState(false);
   const [otpMode, setOtpMode] = useState("demo");
+  const [otpLength, setOtpLength] = useState(4);
   const [smsProvider, setSmsProvider] = useState("demo");
+  const [resendSec, setResendSec] = useState(0);
   const isHostedStatic = window.location.hostname.endsWith("github.io");
   const [serverOpen, setServerOpen] = useState(() => isHostedStatic && !getServerOrigin());
   const [serverUrl, setServerUrl] = useState(() => getServerOrigin());
@@ -830,9 +832,16 @@ function LoginScreen({ T, onLoggedIn }) {
       .then((st) => {
         setOtpMode(st.mode || "demo");
         setSmsProvider(st.provider || "demo");
+        setOtpLength(st.otpLength === 6 ? 6 : 4);
       })
       .catch(() => {});
   }, [serverUrl]);
+
+  useEffect(() => {
+    if (resendSec <= 0) return;
+    const t = setTimeout(() => setResendSec((s) => Math.max(0, s - 1)), 1000);
+    return () => clearTimeout(t);
+  }, [resendSec]);
 
   const saveServer = (val) => {
     setServerUrl(val);
@@ -859,7 +868,9 @@ function LoginScreen({ T, onLoggedIn }) {
       const res = await api.sendOtp(phone);
       if (res.mode) setOtpMode(res.mode);
       if (res.provider) setSmsProvider(res.provider);
+      if (res.otpLength === 6 || res.otpLength === 4) setOtpLength(res.otpLength);
       setStep("otp");
+      setResendSec(30);
     }
     catch (e) { setError(e.message); }
     finally { setBusy(false); }
@@ -902,11 +913,13 @@ function LoginScreen({ T, onLoggedIn }) {
         <p style={{ fontSize: 13.5, color: T.textMuted, marginTop: 0, lineHeight: 1.55 }}>
           {step === "phone"
             ? (otpMode === "sms"
-                ? `We'll send a real 4-digit SMS OTP via ${smsProvider} to your phone number.`
-                : "Connect instantly across phones and laptops. Demo OTP is 1234 until an SMS provider key is added.")
+                ? `We'll send a real ${otpLength}-digit SMS OTP via ${smsProvider} to your phone number.`
+                : otpMode === "unconfigured"
+                  ? "Real SMS OTP is required on this server — add your SMS provider keys in Environment variables."
+                  : "Connect instantly across phones and laptops. Demo OTP is 1234 until an SMS provider key is added.")
             : (otpMode === "sms"
-                ? `Enter the 4-digit OTP sent by SMS to ${country.dial} ${phone}.`
-                : `Enter the 4-digit code for ${country.dial} ${phone} (demo: 1234)`)}
+                ? `Enter the ${otpLength}-digit OTP sent by SMS to ${country.dial} ${phone}.`
+                : `Enter the ${otpLength}-digit code for ${country.dial} ${phone} (demo: 1234)`)}
         </p>
 
         {step === "phone" ? (
@@ -956,12 +969,24 @@ function LoginScreen({ T, onLoggedIn }) {
           </>
         ) : (
           <>
-            <input value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 4))} placeholder="1234"
-              onKeyDown={(e) => e.key === "Enter" && code.length >= 4 && verify()}
-              style={{ marginTop: 20, width: "100%", textAlign: "center", fontSize: 26, fontWeight: 700, letterSpacing: 12, border: `1.5px solid ${T.border}`, borderRadius: 14, padding: 14, background: T.bg, color: T.text }} />
-            <div style={{ display: "flex", gap: 10, marginTop: 14 }}>
-              <button onClick={() => { setStep("phone"); setCode(""); setError(""); }} style={{ background: T.bg, color: T.text, borderRadius: 14, padding: "14px 16px", fontWeight: 600, fontSize: 13.5 }}>Back</button>
-              <button onClick={verify} disabled={code.length < 4 || busy}
+            <input value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, otpLength))} placeholder={"•".repeat(otpLength)}
+              onKeyDown={(e) => e.key === "Enter" && code.length >= otpLength && verify()}
+              style={{ marginTop: 20, width: "100%", textAlign: "center", fontSize: 26, fontWeight: 700, letterSpacing: otpLength === 6 ? 8 : 12, border: `1.5px solid ${T.border}`, borderRadius: 14, padding: 14, background: T.bg, color: T.text }} />
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 10 }}>
+              <span style={{ fontSize: 11.5, color: T.textFaint }}>
+                {otpMode === "sms" ? `Sent via ${smsProvider}` : "Demo mode"}
+              </span>
+              <button
+                disabled={resendSec > 0 || busy}
+                onClick={sendOtp}
+                style={{ fontSize: 12, fontWeight: 700, color: resendSec > 0 ? T.textFaint : green }}
+              >
+                {resendSec > 0 ? `Resend OTP in ${resendSec}s` : "Resend OTP"}
+              </button>
+            </div>
+            <div style={{ display: "flex", gap: 10, marginTop: 12 }}>
+              <button onClick={() => { setStep("phone"); setCode(""); setError(""); setResendSec(0); }} style={{ background: T.bg, color: T.text, borderRadius: 14, padding: "14px 16px", fontWeight: 600, fontSize: 13.5 }}>Back</button>
+              <button onClick={verify} disabled={code.length < otpLength || busy}
                 style={{ flex: 1, background: brandGradient, color: "#fff", borderRadius: 14, padding: 14, fontWeight: 700, fontSize: 14.5, boxShadow: "0 8px 20px rgba(0,168,132,0.28)" }}>
                 {busy ? "Verifying…" : "Verify & Sign In"}
               </button>

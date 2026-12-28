@@ -10,6 +10,16 @@
 // Also reads APP_PUBLIC_URL (e.g. https://your-chatnova.onrender.com or GitHub Pages URL)
 // so invite SMS links always open your live website.
 
+export function getOtpLength() {
+  const n = Number(process.env.OTP_LENGTH || 4);
+  return n === 6 ? 6 : 4;
+}
+
+export function isDemoOtpAllowed() {
+  if (String(process.env.REQUIRE_REAL_SMS || "").toLowerCase() === "true") return false;
+  return !getSmsConfig().configured;
+}
+
 export function getSmsConfig() {
   const provider = String(process.env.SMS_PROVIDER || "").trim().toLowerCase();
 
