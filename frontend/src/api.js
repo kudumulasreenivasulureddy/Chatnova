@@ -1,8 +1,23 @@
+const DEFAULT_REMOTE_ORIGIN = "https://chatnova-uvgn.onrender.com";
+
 export function getServerOrigin() {
+  try {
+    const param = new URLSearchParams(window.location.search).get("server");
+    if (param) {
+      const cleanParam = param.trim().replace(/\/+$/, "");
+      localStorage.setItem("pc_server_url", cleanParam);
+      return cleanParam;
+    }
+  } catch {}
   const saved = (localStorage.getItem("pc_server_url") || "").trim().replace(/\/+$/, "");
   if (saved) return saved;
   const envBase = (import.meta.env?.VITE_API_BASE || "").trim().replace(/\/+$/, "");
-  return envBase;
+  if (envBase) return envBase;
+  // Auto-connect static GitHub Pages deployments to the live backend silently
+  if (typeof window !== "undefined" && window.location.hostname.endsWith("github.io")) {
+    return DEFAULT_REMOTE_ORIGIN;
+  }
+  return "";
 }
 export function setServerOrigin(url) {
   const clean = String(url || "").trim().replace(/\/+$/, "");

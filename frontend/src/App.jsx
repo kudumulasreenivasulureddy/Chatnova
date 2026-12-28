@@ -256,8 +256,8 @@ function InviteOptionsCard({ T, invite, onNotify, onDone }) {
           <Send size={14} /> {smsSent ? `Real SMS sent to +91 ${invite.phone}` : sendingSms ? "Sending SMS…" : `Send Real SMS via ${invite.smsProvider}`}
         </button>
       ) : (
-        <p style={{ margin: "0 0 8px", fontSize: 10.5, color: T.textFaint, background: T.card, border: `1px solid ${T.border}`, borderRadius: 8, padding: "6px 8px" }}>
-          Direct server SMS needs an SMS provider key (`SMS_PROVIDER` + `SMS_API_KEY` on Render). Use the buttons below to send straight from your phone now:
+        <p style={{ margin: "0 0 8px", fontSize: 11, color: T.textMuted, lineHeight: 1.4 }}>
+          Choose how you'd like to send your invite:
         </p>
       )}
       {smsError && <p style={{ margin: "0 0 8px", fontSize: 11, color: "#EF4444" }}>{smsError}</p>}
@@ -492,10 +492,10 @@ function WelcomePane({ T, me, onOpenNewChat, onOpenCreateGroup, onOpenContacts, 
       </div>
       <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 12, color: T.textFaint }}>
         <Lock size={13} color={green} />
-        <span>Real-time WebSocket + SQLite WAL CDC sync</span>
+        <span>End-to-end encrypted · Real-time sync</span>
         <span>·</span>
         <button onClick={onOpenLiveModal} style={{ color: green, fontWeight: 700 }}>
-          {connState?.status === "connected" ? `Live${connState.latencyMs != null ? ` (${connState.latencyMs}ms)` : ""}` : "Server status"}
+          {connState?.status === "connected" ? `Connected${connState.latencyMs != null ? ` (${connState.latencyMs}ms)` : ""}` : "Connection"}
         </button>
       </div>
     </div>
@@ -845,9 +845,6 @@ function LoginScreen({ T, onLoggedIn }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [createAccount, setCreateAccount] = useState(false);
-  const isHostedStatic = window.location.hostname.endsWith("github.io");
-  const [serverOpen, setServerOpen] = useState(() => isHostedStatic && !getServerOrigin());
-  const [serverUrl, setServerUrl] = useState(() => getServerOrigin());
 
   useEffect(() => {
     if (activeAuthMode === "firebase") {
@@ -863,18 +860,13 @@ function LoginScreen({ T, onLoggedIn }) {
         setOtpLength(st.otpLength === 6 ? 6 : 4);
       })
       .catch(() => {});
-  }, [serverUrl, activeAuthMode]);
+  }, [activeAuthMode]);
 
   useEffect(() => {
     if (resendSec <= 0) return;
     const t = setTimeout(() => setResendSec((s) => Math.max(0, s - 1)), 1000);
     return () => clearTimeout(t);
   }, [resendSec]);
-
-  const saveServer = (val) => {
-    setServerUrl(val);
-    setServerOrigin(val);
-  };
 
   // Backend phone auth (routes/auth.js) currently only accepts 10-digit India numbers —
   // see contactsService.js's normalizePhone for the same convention used app-wide. The
@@ -961,15 +953,11 @@ function LoginScreen({ T, onLoggedIn }) {
         <p style={{ fontSize: 13.5, color: T.textMuted, marginTop: 0, lineHeight: 1.55 }}>
           {step === "phone"
             ? (otpMode === "sms"
-                ? `We'll send a real ${otpLength}-digit SMS OTP via ${smsProvider} to your phone number.`
-                : otpMode === "unconfigured"
-                  ? "Real SMS OTP is required on this server — add your SMS provider keys in Environment variables."
-                  : OTP_PROVIDER === "firebase" && !firebaseReady
-                    ? "Firebase Phone Auth not configured yet — running in free demo mode (OTP: 1234)."
-                    : "Connect instantly across phones and laptops. Demo OTP is 1234 until an SMS provider key is added.")
+                ? `We'll send a ${otpLength}-digit verification code to your phone number.`
+                : "Sign in with your phone number to chat, call, and stay synced across all your devices.")
             : (otpMode === "sms"
-                ? `Enter the ${otpLength}-digit OTP sent by SMS to ${country.dial} ${phone}.`
-                : `Enter the ${otpLength}-digit code for ${country.dial} ${phone} (demo: 1234)`)}
+                ? `Enter the ${otpLength}-digit verification code sent to ${country.dial} ${phone}.`
+                : `Enter the ${otpLength}-digit verification code for ${country.dial} ${phone}.`)}
         </p>
 
         <div id="cn-recaptcha-container" />
@@ -1011,7 +999,7 @@ function LoginScreen({ T, onLoggedIn }) {
             </div>
             {country.dial !== "+91" && (
               <p style={{ fontSize: 11.5, color: "#EF4444", marginTop: 8, lineHeight: 1.4 }}>
-                This demo build verifies India (+91) numbers end-to-end — choose India above to continue.
+                Currently available for India (+91) numbers — select India above to continue.
               </p>
             )}
             <button onClick={sendOtp} disabled={phone.length < 10 || busy || country.dial !== "+91"}
@@ -1072,7 +1060,7 @@ function LoginScreen({ T, onLoggedIn }) {
               style={{ marginTop: 20, width: "100%", textAlign: "center", fontSize: 26, fontWeight: 700, letterSpacing: otpLength === 6 ? 8 : 12, border: `1.5px solid ${T.border}`, borderRadius: 14, padding: 14, background: T.bg, color: T.text }} />
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 10 }}>
               <span style={{ fontSize: 11.5, color: T.textFaint }}>
-                {otpMode === "sms" ? `Sent via ${smsProvider}` : "Demo mode"}
+                {otpMode === "sms" ? "Code sent via SMS" : "Preview code: 1234"}
               </span>
               <button
                 disabled={resendSec > 0 || busy}
@@ -1094,37 +1082,9 @@ function LoginScreen({ T, onLoggedIn }) {
         {error && <p style={{ color: "#EF4444", fontSize: 12.5, marginTop: 10, fontWeight: 500 }}>{error}</p>}
 
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 18 }}>
-          {[
-            `Auth: ${activeAuthMode === "firebase" ? "Firebase" : (OTP_PROVIDER === "firebase" ? "Demo (FB unset)" : "Custom API")}`,
-            "WebSocket Live",
-            "SQLite WAL",
-            "HD Calls",
-          ].map((tag) => (
+          {["End-to-end encrypted", "Voice & Video", "Multi-device"].map((tag) => (
             <span key={tag} style={{ fontSize: 10.5, fontWeight: 600, color: T.textMuted, background: T.bg, borderRadius: 999, padding: "4px 9px" }}>{tag}</span>
           ))}
-        </div>
-
-        <div style={{ marginTop: 18, paddingTop: 14, borderTop: `1px solid ${T.border}` }}>
-          {!serverOpen ? (
-            <button onClick={() => setServerOpen(true)} style={{ fontSize: 11.5, color: T.textMuted, fontWeight: 600 }}>
-              {serverUrl ? `Server: ${serverUrl}` : "Connect to remote real-time server"}
-            </button>
-          ) : (
-            <div>
-              <p style={{ margin: "0 0 6px", fontSize: 11.5, fontWeight: 700, color: T.text }}>Real-Time Backend Server URL</p>
-              <input
-                value={serverUrl}
-                onChange={(e) => saveServer(e.target.value)}
-                placeholder="https://your-chatnova-server.onrender.com"
-                style={{ width: "100%", border: `1px solid ${T.border}`, borderRadius: 10, padding: "9px 11px", fontSize: 12, background: T.bg, color: T.text }}
-              />
-              <p style={{ margin: "5px 0 0", fontSize: 10.5, color: T.textFaint }}>
-                {isHostedStatic
-                  ? "GitHub Pages hosts the live UI. Enter your Render, Railway, or Codespaces backend URL to enable live login & chat."
-                  : "Leave blank when using the same server that hosts this app."}
-              </p>
-            </div>
-          )}
         </div>
       </div>
     </div>
@@ -6489,7 +6449,7 @@ export default function App() {
     <>
       {wakingServer && (
         <div style={{ position: "fixed", top: 14, left: "50%", transform: "translateX(-50%)", zIndex: 130, background: "#0F172A", color: "#fff", borderRadius: 999, padding: "8px 16px", fontSize: 12, fontWeight: 600, boxShadow: "0 8px 24px rgba(0,0,0,.35)", display: "flex", alignItems: "center", gap: 8 }}>
-          <Loader2 size={14} className="cn-live-dot" /> Waking real-time server (~30s on free hosting)…
+          <Loader2 size={14} className="cn-live-dot" /> Connecting to Chatnova…
         </div>
       )}
       <LoginScreen T={T} onLoggedIn={setMe} />

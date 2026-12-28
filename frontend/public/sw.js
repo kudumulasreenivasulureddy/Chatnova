@@ -1,4 +1,4 @@
-const CACHE = 'chatnova-shell-v3'; // bumped for icon, manifest, and split-pane redesign
+const CACHE = 'chatnova-shell-v4'; // bumped for clean production login UI & auto-connect
 
 const ASSETS = ['./', './index.html', './icon.svg'];
 
