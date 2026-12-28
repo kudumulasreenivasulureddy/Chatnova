@@ -5,6 +5,8 @@
 //   - "fast2sms"  -> SMS_API_KEY
 //   - "msg91"     -> SMS_API_KEY, MSG91_TEMPLATE_ID, SMS_SENDER_ID (optional)
 //   - "2factor"   -> SMS_API_KEY
+//   - "textbelt"  -> Optional SMS_API_KEY (defaults to public "textbelt" key = 1 free test SMS/day)
+//   - "webhook"   -> SMS_WEBHOOK_URL, optional SMS_API_KEY (plug in self-hosted Android SIM gateway / TextBee / custom API)
 //   - unset/empty -> Demo mode (fixed OTP "1234", no external SMS sent)
 //
 // Also reads APP_PUBLIC_URL (e.g. https://your-chatnova.onrender.com or GitHub Pages URL)
@@ -38,6 +40,14 @@ export function getSmsConfig() {
   if (provider === "2factor") {
     const ok = Boolean(process.env.SMS_API_KEY);
     return { configured: ok, provider: ok ? "2factor" : "demo" };
+  }
+  if (provider === "textbelt") {
+    // Public key "textbelt" gives 1 free test SMS/day globally without a credit card.
+    return { configured: true, provider: "textbelt" };
+  }
+  if (provider === "webhook") {
+    const ok = Boolean(process.env.SMS_WEBHOOK_URL);
+    return { configured: ok, provider: ok ? "webhook" : "demo" };
   }
   return { configured: false, provider: "demo" };
 }
@@ -123,6 +133,50 @@ async function sendVia2Factor(to10, { otp = null, body }) {
   throw new Error("2Factor provider supports OTP only; use Twilio, Fast2SMS, or MSG91 for direct invite SMS (or share via WhatsApp/SMS link).");
 }
 
+async function sendViaTextbelt(to10, body) {
+  const phone = to10.startsWith("+") ? to10 : `+91${to10}`;
+  const key = process.env.SMS_API_KEY || "textbelt";
+  const res = await fetch("https://textbelt.com/text", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ phone, message: body, key }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.success) {
+    throw new Error(data.error || `Textbelt error (${res.status})`);
+  }
+  return { provider: "textbelt", messageId: data.textId || null, quotaRemaining: data.quotaRemaining };
+}
+
+async function sendViaWebhook(to10, { body, otp = null }) {
+  const url = String(process.env.SMS_WEBHOOK_URL || "").trim();
+  const apiKey = String(process.env.SMS_API_KEY || "").trim();
+  const phone = to10.startsWith("+") ? to10 : `+91${to10}`;
+  const headers = { "Content-Type": "application/json" };
+  if (apiKey) {
+    headers.Authorization = `Bearer ${apiKey}`;
+    headers["x-api-key"] = apiKey;
+  }
+  const res = await fetch(url, {
+    method: "POST",
+    headers,
+    // Compatible with generic custom gateways & Android-SIM webhooks (recipients/message + phone/body/otp)
+    body: JSON.stringify({
+      to: phone,
+      phone,
+      recipients: [phone],
+      message: body,
+      body,
+      otp: otp ? String(otp) : undefined,
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || data.message || `SMS webhook error (${res.status})`);
+  }
+  return { provider: "webhook", messageId: data.id || data.messageId || null };
+}
+
 export async function sendOtpSms(phone10, otp) {
   const cfg = getSmsConfig();
   if (!cfg.configured) {
@@ -134,6 +188,8 @@ export async function sendOtpSms(phone10, otp) {
   else if (cfg.provider === "fast2sms") result = await sendViaFast2Sms(phone10, { body, otp });
   else if (cfg.provider === "msg91") result = await sendViaMsg91(phone10, { body, otp });
   else if (cfg.provider === "2factor") result = await sendVia2Factor(phone10, { body, otp });
+  else if (cfg.provider === "textbelt") result = await sendViaTextbelt(phone10, body);
+  else if (cfg.provider === "webhook") result = await sendViaWebhook(phone10, { body, otp });
   return { sent: true, mode: "sms", ...result };
 }
 
@@ -148,5 +204,7 @@ export async function sendInviteSms(phone10, { inviterName, inviteUrl }) {
   else if (cfg.provider === "fast2sms") result = await sendViaFast2Sms(phone10, { body });
   else if (cfg.provider === "msg91") result = await sendViaMsg91(phone10, { body });
   else if (cfg.provider === "2factor") result = await sendVia2Factor(phone10, { body });
+  else if (cfg.provider === "textbelt") result = await sendViaTextbelt(phone10, body);
+  else if (cfg.provider === "webhook") result = await sendViaWebhook(phone10, { body });
   return { sent: true, mode: "sms", ...result };
 }
