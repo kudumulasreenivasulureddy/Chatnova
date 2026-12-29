@@ -1,11 +1,97 @@
 import { Router } from "express";
 import crypto from "node:crypto";
 import { db, uuid } from "../db.js";
+import { requireAuth } from "../middleware/auth.js";
 import { signAccessToken, createSession, rotateSession } from "../services/sessionService.js";
 import { otpSendLimiter, otpVerifyLimiter } from "../services/security/rateLimiter.js";
 import { getSmsConfig, getAppPublicUrl, getOtpLength, isDemoOtpAllowed, sendOtpSms } from "../services/smsService.js";
+import { emitQrApproved } from "../realtime/realtimeServer.js";
 
 const router = Router();
+
+function hashPassword(password, saltHex = null) {
+  const salt = saltHex ? Buffer.from(saltHex, "hex") : crypto.randomBytes(16);
+  const derived = crypto.scryptSync(String(password), salt, 64);
+  return { hash: derived.toString("hex"), salt: salt.toString("hex") };
+}
+
+function verifyPassword(password, storedHash, storedSalt) {
+  if (!storedHash || !storedSalt) return false;
+  const { hash } = hashPassword(password, storedSalt);
+  return crypto.timingSafeEqual(Buffer.from(hash, "hex"), Buffer.from(storedHash, "hex"));
+}
+
+function makeDefaultUserFields() {
+  return {
+    avatarColor: "#00A884",
+    status: "",
+    lastSeen: Date.now(),
+    createdAt: Date.now(),
+    privacySettings: {
+      lastSeen: "everyone", onlineStatus: "everyone", profilePhoto: "everyone", about: "everyone",
+      readReceipts: "everyone", typingIndicator: "everyone",
+      whoCanAddToGroups: "everyone", whoCanCall: "everyone", whoCanMessage: "everyone",
+    },
+    appLock: { enabled: false, pinHash: null, pinSalt: null, autoLockMinutes: 1 },
+    webauthnCredentials: [],
+  };
+}
+
+function sanitizeUser(u) {
+  if (!u) return null;
+  const { passwordHash, passwordSalt, ...safe } = u;
+  return safe;
+}
+
+// In-memory short-lived QR device-linking challenges (2-minute TTL, one-time use)
+const QR_TTL_MS = 2 * 60 * 1000;
+const qrChallenges = new Map(); // sessionId -> { sessionId, secret, code, deviceName, expiresAt, approvedPayload, used }
+const qrCodeIndex = new Map(); // 6-char code -> sessionId
+const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+function pruneQrChallenges() {
+  const now = Date.now();
+  for (const [id, ch] of qrChallenges.entries()) {
+    if (now > ch.expiresAt) {
+      qrCodeIndex.delete(ch.code);
+      qrChallenges.delete(id);
+    }
+  }
+}
+
+function generatePairingCode() {
+  let code = "";
+  for (let i = 0; i < 6; i++) code += CODE_ALPHABET[crypto.randomInt(0, CODE_ALPHABET.length)];
+  return code;
+}
+
+async function issueUserSession(req, user, { deviceId, deviceName, isNewUser = false }) {
+  const finalDeviceId = deviceId || uuid();
+  db.data.sessions ||= [];
+  const isNewDevice = isNewUser || !db.data.sessions.some((s) => s.userId === user.id && s.deviceId === finalDeviceId);
+
+  db.data.loginHistory ||= [];
+  db.data.loginHistory.push({
+    id: uuid(), userId: user.id, deviceId: finalDeviceId,
+    deviceName: deviceName || "Unknown device", isNewDevice,
+    userAgent: req.headers["user-agent"] || "",
+    ip: req.ip, time: Date.now(),
+  });
+  await db.write();
+
+  const accessToken = signAccessToken(user.id, finalDeviceId);
+  const { refreshToken } = await createSession(user.id, {
+    deviceId: finalDeviceId,
+    deviceName: deviceName || "Unknown device",
+    userAgent: req.headers["user-agent"] || "",
+  });
+
+  const io = req.app.get("io");
+  if (io && isNewDevice && !isNewUser) {
+    io.to(`user:${user.id}`).emit("security:new-device-login", { deviceName: deviceName || "Unknown device", time: Date.now() });
+  }
+  return { accessToken, refreshToken, user: sanitizeUser(user), isNewDevice };
+}
 
 function normalizePhone(raw) {
   return String(raw || "").replace(/\D/g, "").slice(-10);
@@ -257,6 +343,152 @@ router.post("/firebase-exchange", otpVerifyLimiter, async (req, res) => {
   }
 
   res.json({ accessToken, refreshToken, user, isNewDevice, provider: "firebase" });
+});
+
+// POST /api/auth/email/register  { name, email, password, phone?, deviceId?, deviceName? }
+// Real scrypt password-hashed account registration (zero external API keys needed).
+router.post("/email/register", otpVerifyLimiter, async (req, res) => {
+  const name = String(req.body?.name || "").trim().slice(0, 60);
+  const email = String(req.body?.email || "").trim().toLowerCase();
+  const password = String(req.body?.password || "");
+  const phone = req.body?.phone ? normalizePhone(req.body.phone) : "";
+  const { deviceId, deviceName } = req.body || {};
+
+  if (!name) return res.status(400).json({ error: "Please enter your name" });
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: "Enter a valid email address" });
+  if (password.length < 6) return res.status(400).json({ error: "Password must be at least 6 characters" });
+  if (phone && phone.length !== 10) return res.status(400).json({ error: "Phone number must be 10 digits (or leave blank)" });
+
+  await db.read();
+  if (db.data.users.some((u) => u.email && u.email.toLowerCase() === email)) {
+    return res.status(409).json({ error: "An account with this email already exists. Please sign in." });
+  }
+  if (phone && db.data.users.some((u) => u.phone === phone)) {
+    return res.status(409).json({ error: "This phone number is already registered. Sign in with that account." });
+  }
+
+  const { hash, salt } = hashPassword(password);
+  const user = {
+    id: "u_" + uuid().slice(0, 8),
+    name,
+    email,
+    phone: phone || "",
+    passwordHash: hash,
+    passwordSalt: salt,
+    authMethod: "email",
+    ...makeDefaultUserFields(),
+  };
+  db.data.users.push(user);
+
+  const session = await issueUserSession(req, user, { deviceId, deviceName, isNewUser: true });
+  res.status(201).json({ ...session, provider: "email" });
+});
+
+// POST /api/auth/email/login  { email, password, deviceId?, deviceName? }
+router.post("/email/login", otpVerifyLimiter, async (req, res) => {
+  const email = String(req.body?.email || "").trim().toLowerCase();
+  const password = String(req.body?.password || "");
+  const { deviceId, deviceName } = req.body || {};
+
+  if (!email || !password) return res.status(400).json({ error: "Email and password are required" });
+
+  await db.read();
+  const user = db.data.users.find((u) => u.email && u.email.toLowerCase() === email);
+  if (!user || !user.passwordHash || !verifyPassword(password, user.passwordHash, user.passwordSalt)) {
+    return res.status(401).json({ error: "Invalid email or password" });
+  }
+  user.lastSeen = Date.now();
+  const session = await issueUserSession(req, user, { deviceId, deviceName, isNewUser: false });
+  res.json({ ...session, provider: "email" });
+});
+
+// POST /api/auth/qr/init  { deviceId?, deviceName? }
+// Creates a short-lived WhatsApp-style QR pairing challenge for a new/desktop device.
+router.post("/qr/init", (req, res) => {
+  pruneQrChallenges();
+  const sessionId = crypto.randomBytes(16).toString("hex");
+  const secret = crypto.randomBytes(24).toString("hex");
+  let code = generatePairingCode();
+  while (qrCodeIndex.has(code)) code = generatePairingCode();
+
+  const expiresAt = Date.now() + QR_TTL_MS;
+  const challenge = {
+    sessionId,
+    secret,
+    code,
+    deviceId: req.body?.deviceId || null,
+    deviceName: String(req.body?.deviceName || "Web Browser").slice(0, 80),
+    expiresAt,
+    used: false,
+    approvedPayload: null,
+  };
+  qrChallenges.set(sessionId, challenge);
+  qrCodeIndex.set(code, sessionId);
+
+  const qrPayload = JSON.stringify({ t: "chatnova-link", sid: sessionId, sec: secret });
+  res.json({ sessionId, secret, code, qrPayload, expiresAt });
+});
+
+// GET /api/auth/qr/status/:sessionId?secret=...  (polling fallback alongside live Socket.IO)
+router.get("/qr/status/:sessionId", (req, res) => {
+  pruneQrChallenges();
+  const ch = qrChallenges.get(String(req.params.sessionId || ""));
+  const secret = String(req.query.secret || "");
+  if (!ch || !secret || ch.secret !== secret) return res.status(404).json({ status: "expired" });
+  if (ch.approvedPayload) {
+    const payload = ch.approvedPayload;
+    qrChallenges.delete(ch.sessionId);
+    qrCodeIndex.delete(ch.code);
+    return res.json({ status: "approved", ...payload });
+  }
+  res.json({ status: "pending", expiresAt: ch.expiresAt });
+});
+
+// POST /api/auth/qr/approve  (authenticated — called by an already-logged-in phone/device)
+// Accepts either { sessionId, secret } from scanning the QR code OR { code } from manual 6-char entry.
+router.post("/qr/approve", requireAuth, async (req, res) => {
+  pruneQrChallenges();
+  const rawCode = String(req.body?.code || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+  let ch = null;
+
+  if (req.body?.sessionId && req.body?.secret) {
+    const candidate = qrChallenges.get(String(req.body.sessionId));
+    if (candidate && candidate.secret === String(req.body.secret)) ch = candidate;
+  } else if (rawCode.length === 6) {
+    const sid = qrCodeIndex.get(rawCode);
+    if (sid) ch = qrChallenges.get(sid);
+  }
+
+  if (!ch || ch.used || Date.now() > ch.expiresAt) {
+    return res.status(400).json({ error: "QR code expired or invalid. Refresh the code and try again." });
+  }
+  ch.used = true;
+
+  await db.read();
+  const user = db.data.users.find((u) => u.id === req.userId);
+  if (!user) return res.status(404).json({ error: "Account not found" });
+
+  const session = await issueUserSession(req, user, {
+    deviceId: ch.deviceId || uuid(),
+    deviceName: ch.deviceName || "Linked Browser",
+    isNewUser: false,
+  });
+
+  ch.approvedPayload = session;
+  emitQrApproved(ch.sessionId, session);
+  res.json({ ok: true, linkedDevice: ch.deviceName });
+});
+
+// POST /api/auth/logout — revokes the current device session on the server
+router.post("/logout", requireAuth, async (req, res) => {
+  await db.read();
+  db.data.sessions ||= [];
+  const targetDeviceId = req.deviceId || req.body?.deviceId || null;
+  if (targetDeviceId) {
+    db.data.sessions = db.data.sessions.filter((s) => !(s.userId === req.userId && s.deviceId === targetDeviceId));
+  }
+  await db.write();
+  res.json({ ok: true });
 });
 
 // POST /api/auth/refresh  { refreshToken }

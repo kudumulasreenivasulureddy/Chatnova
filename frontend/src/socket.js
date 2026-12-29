@@ -170,3 +170,15 @@ export function disconnectSocket() {
   socket = null;
   updateConnState({ status: "offline", latencyMs: null, transport: null });
 }
+
+/**
+ * Unauthenticated Socket.IO connection strictly for WhatsApp-style QR device linking.
+ */
+export function connectQrSocket() {
+  const origin = getServerOrigin() || window.location.origin;
+  return io(`${origin}/qr`, {
+    transports: ["websocket", "polling"],
+    reconnection: true,
+    reconnectionAttempts: 5,
+  });
+}

@@ -16,7 +16,7 @@ import {
 import QRCode from "qrcode";
 import jsQR from "jsqr";
 import { api, getServerOrigin, setServerOrigin, safeRandomUUID } from "./api.js";
-import { connectSocket, getSocket, disconnectSocket, subscribeConnectionState, forceReconnectSocket } from "./socket.js";
+import { connectSocket, connectQrSocket, getSocket, disconnectSocket, subscribeConnectionState, forceReconnectSocket } from "./socket.js";
 import { subscribeCollection, setLastSeq } from "./realtimeDb.js";
 import { enqueue, flushQueue, getQueue } from "./v8/offlineQueue.js";
 import { CallManager } from "./webrtc.js";
@@ -516,23 +516,21 @@ function LiveStatusPill({ connState, myOnlineDevices, onClick, T }) {
   const isLive = connState.status === "connected";
   const isReconnecting = connState.status === "reconnecting" || connState.status === "connecting";
   const color = isLive ? "#16A34A" : isReconnecting ? "#D97706" : "#DC2626";
-  const bg = isLive ? "rgba(22,163,74,.12)" : isReconnecting ? "rgba(217,119,6,.14)" : "rgba(220,38,38,.12)";
-  const label = isLive
-    ? `Live${connState.latencyMs != null ? ` · ${connState.latencyMs}ms` : ""}`
+  const tip = isLive
+    ? `Connected${connState.latencyMs != null ? ` (${connState.latencyMs}ms)` : ""}${myOnlineDevices > 1 ? ` · ${myOnlineDevices} devices` : ""}`
     : isReconnecting ? "Syncing…" : "Offline";
   return (
     <button
       onClick={onClick}
-      title="Real-time server & device connection status"
+      title={tip}
+      aria-label={tip}
       style={{
-        display: "inline-flex", alignItems: "center", gap: 5,
-        background: bg, color, borderRadius: 999, padding: "4px 9px",
-        fontSize: 10.5, fontWeight: 700, border: `1px solid ${color}33`,
+        display: "inline-flex", alignItems: "center", justifyContent: "center",
+        width: 18, height: 18, borderRadius: "50%", flexShrink: 0,
+        background: `${color}1F`, border: `1px solid ${color}44`,
       }}
     >
-      <span className={isLive ? "cn-live-dot" : ""} style={{ width: 6, height: 6, borderRadius: "50%", background: color, display: "inline-block" }} />
-      <span>{label}</span>
-      {myOnlineDevices > 1 && <span style={{ opacity: 0.85, color: T.textMuted }}>· {myOnlineDevices}d</span>}
+      <span className={isLive ? "cn-live-dot" : ""} style={{ width: 7, height: 7, borderRadius: "50%", background: color, display: "inline-block" }} />
     </button>
   );
 }
@@ -828,6 +826,7 @@ function Avatar({ name, size = 40, online, color = "#7C6FE0", avatarUrl }) {
 
 /* ---------------- Login ---------------- */
 function LoginScreen({ T, onLoggedIn }) {
+  const [tab, setTab] = useState("email"); // "email" | "qr" | "phone"
   const [step, setStep] = useState("phone");
   const [phone, setPhone] = useState("");
   const [code, setCode] = useState("");
@@ -836,30 +835,31 @@ function LoginScreen({ T, onLoggedIn }) {
   const [country, setCountry] = useState({ iso: "IN", name: "India", dial: "+91" });
   const [countryOpen, setCountryOpen] = useState(false);
   const activeAuthMode = getActiveAuthMode();
-  const firebaseReady = isFirebaseConfigured();
-  const [otpMode, setOtpMode] = useState(activeAuthMode === "firebase" ? "sms" : "demo");
+  const [otpMode, setOtpMode] = useState(activeAuthMode === "firebase" ? "sms" : "unconfigured");
   const [otpLength, setOtpLength] = useState(activeAuthMode === "firebase" ? 6 : 4);
-  const [smsProvider, setSmsProvider] = useState(activeAuthMode === "firebase" ? "firebase" : "demo");
   const [resendSec, setResendSec] = useState(0);
-  const [emailOpen, setEmailOpen] = useState(false);
+  // Real Email + Password (works immediately with scrypt hashing — no fake OTP)
+  const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
+  const [emailPhone, setEmailPhone] = useState("");
   const [password, setPassword] = useState("");
   const [createAccount, setCreateAccount] = useState(false);
+  // Real WhatsApp-style QR Device Linking state
+  const [qrState, setQrState] = useState(null); // { sessionId, secret, code, dataUrl, expiresAt }
+  const [qrExpired, setQrExpired] = useState(false);
 
   useEffect(() => {
     if (activeAuthMode === "firebase") {
       setOtpMode("sms");
-      setSmsProvider("firebase");
       setOtpLength(6);
       return;
     }
     api.getSmsStatus()
       .then((st) => {
-        setOtpMode(st.mode || "demo");
-        setSmsProvider(st.provider || "demo");
+        setOtpMode(st.mode === "sms" ? "sms" : "unconfigured");
         setOtpLength(st.otpLength === 6 ? 6 : 4);
       })
-      .catch(() => {});
+      .catch(() => setOtpMode("unconfigured"));
   }, [activeAuthMode]);
 
   useEffect(() => {
@@ -868,11 +868,65 @@ function LoginScreen({ T, onLoggedIn }) {
     return () => clearTimeout(t);
   }, [resendSec]);
 
-  // Backend phone auth (routes/auth.js) currently only accepts 10-digit India numbers —
-  // see contactsService.js's normalizePhone for the same convention used app-wide. The
-  // picker below is shown for every country (to visually match WhatsApp's real flow),
-  // but only India is wired end-to-end right now; other countries show a note instead
-  // of silently accepting a number the backend can't actually verify.
+  const finishLogin = useCallback((data) => {
+    localStorage.setItem("pc_access_token", data.accessToken);
+    localStorage.setItem("pc_refresh_token", data.refreshToken);
+    onLoggedIn(data.user);
+  }, [onLoggedIn]);
+
+  const startQrSession = useCallback(async () => {
+    setError("");
+    setQrExpired(false);
+    try {
+      const info = await api.qrInit();
+      const dataUrl = await QRCode.toDataURL(info.qrPayload, { width: 200, margin: 2, color: { dark: "#111B21", light: "#FFFFFF" } });
+      setQrState({ ...info, dataUrl });
+    } catch (e) {
+      setError(e.message || "Could not start QR login");
+    }
+  }, []);
+
+  useEffect(() => {
+    if (tab !== "qr") return;
+    startQrSession();
+  }, [tab, startQrSession]);
+
+  useEffect(() => {
+    if (tab !== "qr" || !qrState) return;
+    let done = false;
+    const sock = connectQrSocket();
+    const handleApproved = (payload) => {
+      if (done || !payload?.accessToken) return;
+      done = true;
+      sock.disconnect();
+      finishLogin(payload);
+    };
+    sock.on("connect", () => sock.emit("qr:watch", { sessionId: qrState.sessionId }));
+    sock.on("qr:approved", handleApproved);
+
+    const poll = setInterval(async () => {
+      if (done) return;
+      if (Date.now() > qrState.expiresAt) {
+        setQrExpired(true);
+        clearInterval(poll);
+        return;
+      }
+      try {
+        const st = await api.qrStatus(qrState.sessionId, qrState.secret);
+        if (st.status === "approved" && st.accessToken) handleApproved(st);
+      } catch {
+        setQrExpired(true);
+        clearInterval(poll);
+      }
+    }, 2500);
+
+    return () => {
+      done = true;
+      clearInterval(poll);
+      sock.disconnect();
+    };
+  }, [tab, qrState, finishLogin]);
+
   const COUNTRIES = [
     { iso: "IN", name: "India", dial: "+91" },
     { iso: "US", name: "United States", dial: "+1" },
@@ -882,18 +936,15 @@ function LoginScreen({ T, onLoggedIn }) {
     { iso: "SG", name: "Singapore", dial: "+65" },
   ];
 
-  const finishLogin = (data) => {
-    localStorage.setItem("pc_access_token", data.accessToken);
-    localStorage.setItem("pc_refresh_token", data.refreshToken);
-    onLoggedIn(data.user);
-  };
-
   const sendOtp = async () => {
+    if (otpMode !== "sms") {
+      setError("Real SMS OTP isn't active on this server yet. Please use Email or QR Code login.");
+      return;
+    }
     setError(""); setBusy(true);
     try {
       const res = await sendPhoneOtp(phone, { recaptchaContainerId: "cn-recaptcha-container" });
       if (res.mode) setOtpMode(res.mode);
-      if (res.smsProvider) setSmsProvider(res.smsProvider);
       if (res.otpLength === 6 || res.otpLength === 4) setOtpLength(res.otpLength);
       setStep("otp");
       setResendSec(30);
@@ -920,7 +971,9 @@ function LoginScreen({ T, onLoggedIn }) {
   const handleEmailLogin = async () => {
     setError(""); setBusy(true);
     try {
-      const data = await signInWithEmail(email, password, { createAccount });
+      const data = createAccount
+        ? await api.emailRegister({ name: fullName.trim(), email: email.trim(), password, phone: emailPhone.trim() })
+        : await api.emailLogin({ email: email.trim(), password });
       finishLogin(data);
     } catch (e) { setError(e.message); }
     finally { setBusy(false); }
@@ -929,9 +982,9 @@ function LoginScreen({ T, onLoggedIn }) {
   return (
     <div className="cn-login-bg">
       <div className="cn-login-card" style={{ background: T.card, border: `1px solid ${T.border}` }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 18 }}>
-          <div style={{ width: 48, height: 48, borderRadius: 16, background: brandGradient, display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 10px 24px rgba(0,168,132,0.32)" }}>
-            <MessageSquare size={24} color="#fff" />
+        <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 16 }}>
+          <div style={{ width: 46, height: 46, borderRadius: 15, background: brandGradient, display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 10px 24px rgba(0,168,132,0.32)" }}>
+            <MessageSquare size={23} color="#fff" />
           </div>
           <div>
             <p style={{ margin: 0, fontSize: 20, fontWeight: 800, color: T.text, letterSpacing: -0.4 }}>Chatnova</p>
@@ -939,149 +992,221 @@ function LoginScreen({ T, onLoggedIn }) {
           </div>
         </div>
 
-        <h1 style={{ fontSize: 22, fontWeight: 800, margin: "0 0 6px", color: T.text, letterSpacing: -0.4 }}>
-          {step === "phone" ? "Sign in with your phone" : "Enter verification code"}
+        <h1 style={{ fontSize: 21, fontWeight: 800, margin: "0 0 6px", color: T.text, letterSpacing: -0.4 }}>
+          {tab === "qr" ? "Link with QR Code" : tab === "phone" ? (step === "otp" ? "Enter verification code" : "Sign in with Phone") : (createAccount ? "Create your account" : "Sign in to Chatnova")}
         </h1>
         {(() => {
           const inv = readPendingConnect();
           return inv ? (
             <div style={{ margin: "8px 0 10px", padding: "9px 12px", borderRadius: 12, background: "rgba(0,168,132,0.12)", border: "1px solid rgba(0,168,132,0.3)", fontSize: 12, color: T.text, lineHeight: 1.45 }}>
-              <strong>{inv.from}</strong> (+91 {inv.phone}) invited you to chat on Chatnova! Sign in with your number below to connect directly.
+              <strong>{inv.from}</strong> (+91 {inv.phone}) invited you to chat on Chatnova! Sign in below to connect directly.
             </div>
           ) : null;
         })()}
-        <p style={{ fontSize: 13.5, color: T.textMuted, marginTop: 0, lineHeight: 1.55 }}>
-          {step === "phone"
-            ? (otpMode === "sms"
-                ? `We'll send a ${otpLength}-digit verification code to your phone number.`
-                : "Sign in with your phone number to chat, call, and stay synced across all your devices.")
-            : (otpMode === "sms"
-                ? `Enter the ${otpLength}-digit verification code sent to ${country.dial} ${phone}.`
-                : `Enter the ${otpLength}-digit verification code for ${country.dial} ${phone}.`)}
-        </p>
+
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 5, background: T.bg, padding: 4, borderRadius: 12, margin: "12px 0 14px", border: `1px solid ${T.border}` }}>
+          {[
+            { id: "email", label: "Email" },
+            { id: "qr", label: "QR Code" },
+            { id: "phone", label: "Phone OTP" },
+          ].map((t) => (
+            <button
+              key={t.id}
+              onClick={() => { setTab(t.id); setError(""); setStep("phone"); }}
+              style={{
+                padding: "8px 6px", borderRadius: 9, fontSize: 12.5, fontWeight: 700,
+                background: tab === t.id ? T.card : "transparent",
+                color: tab === t.id ? green : T.textMuted,
+                boxShadow: tab === t.id ? "0 1px 4px rgba(0,0,0,0.12)" : "none",
+              }}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
 
         <div id="cn-recaptcha-container" />
 
-        {step === "phone" ? (
-          <>
-            <div style={{ position: "relative", marginTop: 20 }}>
-              <button onClick={() => setCountryOpen((v) => !v)} style={{
-                display: "flex", alignItems: "center", gap: 10, width: "100%", border: `1px solid ${T.border}`,
-                borderRadius: 14, padding: "12px 14px", marginBottom: 10, background: T.bg,
-              }}>
-                <span style={{ fontSize: 10.5, fontWeight: 800, color: "#fff", background: brandGradient, borderRadius: 6, padding: "3px 6px", letterSpacing: 0.4 }}>{country.iso}</span>
-                <span style={{ flex: 1, textAlign: "left", fontSize: 13.5, fontWeight: 600, color: T.text }}>{country.name}</span>
-                <span style={{ fontSize: 13.5, fontWeight: 600, color: T.textMuted }}>{country.dial}</span>
-                <ChevronRight size={14} color={T.textMuted} style={{ transform: countryOpen ? "rotate(90deg)" : "rotate(0deg)", transition: "transform .15s" }} />
+        {tab === "email" && (
+          <div>
+            {createAccount && (
+              <input
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                placeholder="Full name"
+                style={{ width: "100%", border: `1.5px solid ${T.border}`, borderRadius: 12, padding: "11px 13px", fontSize: 14, background: T.bg, color: T.text, marginBottom: 9 }}
+              />
+            )}
+            <input
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="Email address"
+              style={{ width: "100%", border: `1.5px solid ${T.border}`, borderRadius: 12, padding: "11px 13px", fontSize: 14, background: T.bg, color: T.text, marginBottom: 9 }}
+            />
+            {createAccount && (
+              <div style={{ display: "flex", alignItems: "center", gap: 8, border: `1.5px solid ${T.border}`, borderRadius: 12, padding: "10px 13px", background: T.bg, marginBottom: 9 }}>
+                <span style={{ fontWeight: 700, color: T.textMuted, fontSize: 13.5 }}>+91</span>
+                <input
+                  value={emailPhone}
+                  onChange={(e) => setEmailPhone(e.target.value.replace(/\D/g, "").slice(0, 10))}
+                  placeholder="Phone number (optional, lets friends find you)"
+                  style={{ border: "none", outline: "none", flex: 1, fontSize: 13.5, background: "transparent", color: T.text }}
+                />
+              </div>
+            )}
+            <input
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && email && password && (!createAccount || fullName) && handleEmailLogin()}
+              placeholder={createAccount ? "Create password (min 6 chars)" : "Password"}
+              style={{ width: "100%", border: `1.5px solid ${T.border}`, borderRadius: 12, padding: "11px 13px", fontSize: 14, background: T.bg, color: T.text }}
+            />
+            <button
+              onClick={handleEmailLogin}
+              disabled={busy || !email || !password || (createAccount && !fullName.trim())}
+              style={{ marginTop: 14, width: "100%", background: (!email || !password || (createAccount && !fullName.trim())) ? T.border : brandGradient, color: "#fff", borderRadius: 13, padding: 13, fontWeight: 700, fontSize: 14.5, boxShadow: "0 8px 20px rgba(0,168,132,0.25)" }}
+            >
+              {busy ? "Please wait…" : createAccount ? "Create Account" : "Sign In"}
+            </button>
+            <div style={{ textAlign: "center", marginTop: 11 }}>
+              <button onClick={() => { setCreateAccount((v) => !v); setError(""); }} style={{ fontSize: 12.5, fontWeight: 600, color: green }}>
+                {createAccount ? "Already have an account? Sign in" : "New to Chatnova? Create an account"}
               </button>
-              {countryOpen && (
-                <div style={{ position: "absolute", top: "100%", left: 0, right: 0, zIndex: 20, background: T.card, border: `1px solid ${T.border}`, borderRadius: 14, boxShadow: "0 12px 32px rgba(0,0,0,.18)", overflow: "hidden" }}>
-                  {COUNTRIES.map((c) => (
-                    <button key={c.dial} onClick={() => { setCountry(c); setCountryOpen(false); }} style={{
-                      display: "flex", alignItems: "center", gap: 10, width: "100%", padding: "11px 14px",
-                      background: country.dial === c.dial ? T.bg : "transparent",
-                    }}>
-                      <span style={{ fontSize: 10, fontWeight: 800, color: T.text, background: T.border, borderRadius: 5, padding: "2px 5px" }}>{c.iso}</span>
-                      <span style={{ flex: 1, textAlign: "left", fontSize: 13, color: T.text }}>{c.name}</span>
-                      <span style={{ fontSize: 12.5, color: T.textMuted }}>{c.dial}</span>
-                    </button>
-                  ))}
-                </div>
+            </div>
+          </div>
+        )}
+
+        {tab === "qr" && (
+          <div style={{ textAlign: "center" }}>
+            <p style={{ fontSize: 12.5, color: T.textMuted, margin: "0 0 12px", lineHeight: 1.45 }}>
+              Open Chatnova on your logged-in phone → <strong>Profile → Linked devices → Link a device</strong> and scan this QR code or enter the pairing code below.
+            </p>
+            <div style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: 212, height: 212, borderRadius: 18, background: "#fff", border: `1px solid ${T.border}`, padding: 6, margin: "0 auto" }}>
+              {qrState?.dataUrl && !qrExpired ? (
+                <img src={qrState.dataUrl} alt="Login QR Code" style={{ width: 200, height: 200, borderRadius: 12 }} />
+              ) : (
+                <button onClick={startQrSession} style={{ color: "#111B21", fontSize: 12.5, fontWeight: 700, display: "flex", flexDirection: "column", alignItems: "center", gap: 6 }}>
+                  <RefreshCw size={22} color={green} />
+                  <span>{qrExpired ? "Code expired — tap to refresh" : "Generating QR…"}</span>
+                </button>
               )}
             </div>
-
-            <div className="cn-input-focus" style={{ display: "flex", alignItems: "center", gap: 10, border: `1.5px solid ${T.border}`, borderRadius: 14, padding: "12px 14px", background: T.bg }}>
-              <span style={{ fontWeight: 700, color: T.textMuted, fontSize: 15 }}>{country.dial}</span>
-              <div style={{ width: 1, height: 18, background: T.border }} />
-              <input value={phone} onChange={(e) => setPhone(e.target.value.replace(/\D/g, "").slice(0, 10))}
-                onKeyDown={(e) => e.key === "Enter" && phone.length >= 10 && country.dial === "+91" && sendOtp()}
-                placeholder="98765 43210" style={{ border: "none", outline: "none", flex: 1, fontSize: 15.5, fontWeight: 600, background: "transparent", color: T.text }} />
-            </div>
-            {country.dial !== "+91" && (
-              <p style={{ fontSize: 11.5, color: "#EF4444", marginTop: 8, lineHeight: 1.4 }}>
-                Currently available for India (+91) numbers — select India above to continue.
-              </p>
+            {qrState?.code && !qrExpired && (
+              <div style={{ marginTop: 12, padding: "9px 14px", borderRadius: 12, background: T.bg, border: `1px solid ${T.border}`, display: "inline-flex", alignItems: "center", gap: 10 }}>
+                <span style={{ fontSize: 11, fontWeight: 600, color: T.textMuted }}>Pairing code:</span>
+                <span style={{ fontSize: 17, fontWeight: 800, letterSpacing: 3, color: T.text }}>
+                  {qrState.code.slice(0, 3)}-{qrState.code.slice(3)}
+                </span>
+              </div>
             )}
-            <button onClick={sendOtp} disabled={phone.length < 10 || busy || country.dial !== "+91"}
-              style={{ marginTop: 18, width: "100%", background: (phone.length < 10 || country.dial !== "+91") ? T.border : brandGradient, color: "#fff", borderRadius: 14, padding: 14, fontWeight: 700, fontSize: 14.5, boxShadow: (phone.length < 10 || country.dial !== "+91") ? "none" : "0 8px 20px rgba(0,168,132,0.28)" }}>
-              {busy ? "Sending code…" : "Continue"}
-            </button>
-
-            <div style={{ display: "flex", alignItems: "center", gap: 10, margin: "14px 0 10px" }}>
-              <div style={{ flex: 1, height: 1, background: T.border }} />
-              <span style={{ fontSize: 10.5, fontWeight: 600, color: T.textFaint }}>OR</span>
-              <div style={{ flex: 1, height: 1, background: T.border }} />
-            </div>
-
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-              <button onClick={handleGoogleLogin} disabled={busy}
-                style={{ border: `1px solid ${T.border}`, background: T.bg, color: T.text, borderRadius: 12, padding: "10px 10px", fontSize: 12.5, fontWeight: 700 }}>
-                Google Sign-In
-              </button>
-              <button onClick={() => { setEmailOpen((v) => !v); setError(""); }} disabled={busy}
-                style={{ border: `1px solid ${emailOpen ? green : T.border}`, background: T.bg, color: T.text, borderRadius: 12, padding: "10px 10px", fontSize: 12.5, fontWeight: 700 }}>
-                Email Login
+            <div style={{ marginTop: 10 }}>
+              <button onClick={startQrSession} style={{ fontSize: 12, fontWeight: 600, color: green }}>
+                ↻ Refresh QR code
               </button>
             </div>
+          </div>
+        )}
 
-            {emailOpen && (
-              <div style={{ marginTop: 10, padding: 12, borderRadius: 12, background: T.bg, border: `1px solid ${T.border}` }}>
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@example.com"
-                  style={{ width: "100%", border: `1px solid ${T.border}`, borderRadius: 10, padding: "9px 11px", fontSize: 13, background: T.card, color: T.text, marginBottom: 8 }}
-                />
-                <input
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && email && password && handleEmailLogin()}
-                  placeholder="Password"
-                  style={{ width: "100%", border: `1px solid ${T.border}`, borderRadius: 10, padding: "9px 11px", fontSize: 13, background: T.card, color: T.text, marginBottom: 8 }}
-                />
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                  <button onClick={() => setCreateAccount((v) => !v)} style={{ fontSize: 11.5, fontWeight: 600, color: T.textMuted }}>
-                    {createAccount ? "Have an account? Sign in" : "New? Create account"}
+        {tab === "phone" && (
+          <>
+            {otpMode !== "sms" ? (
+              <div style={{ padding: "14px 13px", borderRadius: 13, background: T.bg, border: `1px solid ${T.border}`, textAlign: "left" }}>
+                <p style={{ margin: "0 0 6px", fontSize: 13, fontWeight: 700, color: T.text }}>Real SMS OTP isn't enabled yet</p>
+                <p style={{ margin: "0 0 12px", fontSize: 12, color: T.textMuted, lineHeight: 1.5 }}>
+                  No fake OTP codes are used here. Sign in right now with <strong>Email</strong> or scan a <strong>QR Code</strong> from another logged-in device.
+                </p>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                  <button onClick={() => setTab("email")} style={{ background: brandGradient, color: "#fff", borderRadius: 10, padding: "10px 8px", fontSize: 12.5, fontWeight: 700 }}>
+                    Use Email Login
                   </button>
-                  <button onClick={handleEmailLogin} disabled={busy || !email || !password}
-                    style={{ background: brandGradient, color: "#fff", borderRadius: 10, padding: "8px 14px", fontSize: 12.5, fontWeight: 700 }}>
-                    {createAccount ? "Sign Up" : "Sign In"}
+                  <button onClick={() => setTab("qr")} style={{ background: T.card, border: `1px solid ${T.border}`, color: T.text, borderRadius: 10, padding: "10px 8px", fontSize: 12.5, fontWeight: 700 }}>
+                    Use QR Code
                   </button>
                 </div>
               </div>
+            ) : step === "phone" ? (
+              <>
+                <p style={{ fontSize: 13, color: T.textMuted, marginTop: 0, lineHeight: 1.45 }}>
+                  We'll send a {otpLength}-digit verification code to your phone number.
+                </p>
+                <div style={{ position: "relative", marginTop: 10 }}>
+                  <button onClick={() => setCountryOpen((v) => !v)} style={{
+                    display: "flex", alignItems: "center", gap: 10, width: "100%", border: `1px solid ${T.border}`,
+                    borderRadius: 14, padding: "12px 14px", marginBottom: 10, background: T.bg,
+                  }}>
+                    <span style={{ fontSize: 10.5, fontWeight: 800, color: "#fff", background: brandGradient, borderRadius: 6, padding: "3px 6px" }}>{country.iso}</span>
+                    <span style={{ flex: 1, textAlign: "left", fontSize: 13.5, fontWeight: 600, color: T.text }}>{country.name}</span>
+                    <span style={{ fontSize: 13.5, fontWeight: 600, color: T.textMuted }}>{country.dial}</span>
+                    <ChevronRight size={14} color={T.textMuted} style={{ transform: countryOpen ? "rotate(90deg)" : "rotate(0deg)", transition: "transform .15s" }} />
+                  </button>
+                  {countryOpen && (
+                    <div style={{ position: "absolute", top: "100%", left: 0, right: 0, zIndex: 20, background: T.card, border: `1px solid ${T.border}`, borderRadius: 14, boxShadow: "0 12px 32px rgba(0,0,0,.18)", overflow: "hidden" }}>
+                      {COUNTRIES.map((c) => (
+                        <button key={c.dial} onClick={() => { setCountry(c); setCountryOpen(false); }} style={{
+                          display: "flex", alignItems: "center", gap: 10, width: "100%", padding: "11px 14px",
+                          background: country.dial === c.dial ? T.bg : "transparent",
+                        }}>
+                          <span style={{ fontSize: 10, fontWeight: 800, color: T.text, background: T.border, borderRadius: 5, padding: "2px 5px" }}>{c.iso}</span>
+                          <span style={{ flex: 1, textAlign: "left", fontSize: 13, color: T.text }}>{c.name}</span>
+                          <span style={{ fontSize: 12.5, color: T.textMuted }}>{c.dial}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div className="cn-input-focus" style={{ display: "flex", alignItems: "center", gap: 10, border: `1.5px solid ${T.border}`, borderRadius: 14, padding: "12px 14px", background: T.bg }}>
+                  <span style={{ fontWeight: 700, color: T.textMuted, fontSize: 15 }}>{country.dial}</span>
+                  <div style={{ width: 1, height: 18, background: T.border }} />
+                  <input value={phone} onChange={(e) => setPhone(e.target.value.replace(/\D/g, "").slice(0, 10))}
+                    onKeyDown={(e) => e.key === "Enter" && phone.length >= 10 && country.dial === "+91" && sendOtp()}
+                    placeholder="98765 43210" style={{ border: "none", outline: "none", flex: 1, fontSize: 15.5, fontWeight: 600, background: "transparent", color: T.text }} />
+                </div>
+                <button onClick={sendOtp} disabled={phone.length < 10 || busy || country.dial !== "+91"}
+                  style={{ marginTop: 14, width: "100%", background: (phone.length < 10 || country.dial !== "+91") ? T.border : brandGradient, color: "#fff", borderRadius: 13, padding: 13, fontWeight: 700, fontSize: 14.5 }}>
+                  {busy ? "Sending code…" : "Send OTP"}
+                </button>
+              </>
+            ) : (
+              <>
+                <p style={{ fontSize: 13, color: T.textMuted, marginTop: 0 }}>
+                  Enter the {otpLength}-digit verification code sent to {country.dial} {phone}.
+                </p>
+                <input value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, otpLength))} placeholder={"•".repeat(otpLength)}
+                  onKeyDown={(e) => e.key === "Enter" && code.length >= otpLength && verify()}
+                  style={{ marginTop: 12, width: "100%", textAlign: "center", fontSize: 26, fontWeight: 700, letterSpacing: otpLength === 6 ? 8 : 12, border: `1.5px solid ${T.border}`, borderRadius: 14, padding: 14, background: T.bg, color: T.text }} />
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 10 }}>
+                  <span style={{ fontSize: 11.5, color: T.textFaint }}>Code sent via SMS</span>
+                  <button disabled={resendSec > 0 || busy} onClick={sendOtp} style={{ fontSize: 12, fontWeight: 700, color: resendSec > 0 ? T.textFaint : green }}>
+                    {resendSec > 0 ? `Resend OTP in ${resendSec}s` : "Resend OTP"}
+                  </button>
+                </div>
+                <div style={{ display: "flex", gap: 10, marginTop: 12 }}>
+                  <button onClick={() => { setStep("phone"); setCode(""); setError(""); setResendSec(0); }} style={{ background: T.bg, color: T.text, borderRadius: 13, padding: "13px 16px", fontWeight: 600, fontSize: 13.5 }}>Back</button>
+                  <button onClick={verify} disabled={code.length < otpLength || busy}
+                    style={{ flex: 1, background: brandGradient, color: "#fff", borderRadius: 13, padding: 13, fontWeight: 700, fontSize: 14.5 }}>
+                    {busy ? "Verifying…" : "Verify & Sign In"}
+                  </button>
+                </div>
+              </>
             )}
           </>
-        ) : (
-          <>
-            <input value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, otpLength))} placeholder={"•".repeat(otpLength)}
-              onKeyDown={(e) => e.key === "Enter" && code.length >= otpLength && verify()}
-              style={{ marginTop: 20, width: "100%", textAlign: "center", fontSize: 26, fontWeight: 700, letterSpacing: otpLength === 6 ? 8 : 12, border: `1.5px solid ${T.border}`, borderRadius: 14, padding: 14, background: T.bg, color: T.text }} />
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 10 }}>
-              <span style={{ fontSize: 11.5, color: T.textFaint }}>
-                {otpMode === "sms" ? "Code sent via SMS" : "Preview code: 1234"}
-              </span>
-              <button
-                disabled={resendSec > 0 || busy}
-                onClick={sendOtp}
-                style={{ fontSize: 12, fontWeight: 700, color: resendSec > 0 ? T.textFaint : green }}
-              >
-                {resendSec > 0 ? `Resend OTP in ${resendSec}s` : "Resend OTP"}
-              </button>
-            </div>
-            <div style={{ display: "flex", gap: 10, marginTop: 12 }}>
-              <button onClick={() => { setStep("phone"); setCode(""); setError(""); setResendSec(0); }} style={{ background: T.bg, color: T.text, borderRadius: 14, padding: "14px 16px", fontWeight: 600, fontSize: 13.5 }}>Back</button>
-              <button onClick={verify} disabled={code.length < otpLength || busy}
-                style={{ flex: 1, background: brandGradient, color: "#fff", borderRadius: 14, padding: 14, fontWeight: 700, fontSize: 14.5, boxShadow: "0 8px 20px rgba(0,168,132,0.28)" }}>
-                {busy ? "Verifying…" : "Verify & Sign In"}
-              </button>
-            </div>
-          </>
         )}
+
+        <div style={{ display: "flex", alignItems: "center", gap: 10, margin: "14px 0 10px" }}>
+          <div style={{ flex: 1, height: 1, background: T.border }} />
+          <span style={{ fontSize: 10.5, fontWeight: 600, color: T.textFaint }}>OR</span>
+          <div style={{ flex: 1, height: 1, background: T.border }} />
+        </div>
+        <button onClick={handleGoogleLogin} disabled={busy}
+          style={{ width: "100%", border: `1px solid ${T.border}`, background: T.bg, color: T.text, borderRadius: 12, padding: "10px 12px", fontSize: 13, fontWeight: 700 }}>
+          Continue with Google
+        </button>
+
         {error && <p style={{ color: "#EF4444", fontSize: 12.5, marginTop: 10, fontWeight: 500 }}>{error}</p>}
 
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 18 }}>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 16 }}>
           {["End-to-end encrypted", "Voice & Video", "Multi-device"].map((tag) => (
             <span key={tag} style={{ fontSize: 10.5, fontWeight: 600, color: T.textMuted, background: T.bg, borderRadius: 999, padding: "4px 9px" }}>{tag}</span>
           ))}
@@ -1168,16 +1293,38 @@ function ContactsScreen({ T, onBack, onOpenChat }) {
   const [phone, setPhone] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [inviteData, setInviteData] = useState(null);
 
   const refresh = () => api.listContacts().then(setData).finally(() => setLoading(false));
   useEffect(() => { refresh(); }, []);
+
+  const inviteContact = async (p, n) => {
+    setError("");
+    try {
+      const res = await api.connectByPhone(p, n, { inviteOrigin: window.location.origin });
+      if (res.status === "connected" && res.chat) {
+        onOpenChat(res.chat);
+      } else if (res.status === "invite_required") {
+        setInviteData(res);
+      }
+    } catch (e) { setError(e.message); }
+  };
 
   const save = async () => {
     setError("");
     if (!name.trim()) { setError("Enter a name"); return; }
     if (phone.length !== 10) { setError("Enter a valid 10-digit phone number"); return; }
     setBusy(true);
-    try { await api.addContact(name.trim(), phone); setName(""); setPhone(""); await refresh(); }
+    try {
+      const res = await api.connectByPhone(phone, name.trim(), { inviteOrigin: window.location.origin });
+      setName(""); setPhone("");
+      await refresh();
+      if (res.status === "connected" && res.chat) {
+        onOpenChat(res.chat);
+      } else if (res.status === "invite_required") {
+        setInviteData(res);
+      }
+    }
     catch (e) { setError(e.message); }
     finally { setBusy(false); }
   };
@@ -1193,20 +1340,24 @@ function ContactsScreen({ T, onBack, onOpenChat }) {
     <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
         <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
-        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text }}>Contacts</p>
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text }}>Contacts & Add Number</p>
       </div>
 
       <div style={{ padding: 14, borderBottom: `1px solid ${T.border}` }}>
-        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name"
+        {inviteData && (
+          <InviteOptionsCard T={T} invite={inviteData} onDone={() => setInviteData(null)} />
+        )}
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Friend's name"
           style={{ width: "100%", border: `1px solid ${T.border}`, borderRadius: 12, padding: 10, fontSize: 14, background: T.bg, color: T.text, marginBottom: 8 }} />
         <div style={{ display: "flex", alignItems: "center", gap: 8, border: `1px solid ${T.border}`, borderRadius: 12, padding: "10px 12px" }}>
           <span style={{ fontWeight: 600, color: T.textMuted }}>+91</span>
           <input value={phone} onChange={(e) => setPhone(e.target.value.replace(/\D/g, "").slice(0, 10))} placeholder="98765 43210"
+            onKeyDown={(e) => e.key === "Enter" && save()}
             style={{ border: "none", outline: "none", flex: 1, fontSize: 14, background: "transparent", color: T.text }} />
         </div>
         {error && <p style={{ color: "#E0708A", fontSize: 12, marginTop: 8 }}>{error}</p>}
         <button onClick={save} disabled={busy} style={{ marginTop: 10, width: "100%", background: brandGradient, color: "#fff", borderRadius: 12, padding: 11, fontWeight: 700, fontSize: 13 }}>
-          {busy ? "Saving…" : "Save contact"}
+          {busy ? "Checking…" : "Add & Connect / Invite"}
         </button>
       </div>
 
@@ -1242,6 +1393,9 @@ function ContactsScreen({ T, onBack, onOpenChat }) {
                       <p style={{ margin: 0, fontSize: 13.5, fontWeight: 600, color: T.text }}>{c.savedName}</p>
                       <p style={{ margin: 0, fontSize: 11.5, color: T.textMuted }}>+91 {c.phone}</p>
                     </div>
+                    <button onClick={() => inviteContact(c.phone, c.savedName)} style={{ background: "rgba(0,168,132,0.14)", color: green, borderRadius: 9, padding: "5px 10px", fontSize: 11.5, fontWeight: 700 }}>
+                      Invite
+                    </button>
                     <button onClick={() => remove(c.contactId)}><Trash2 size={15} color={T.textFaint} /></button>
                   </div>
                 ))}
@@ -1568,23 +1722,28 @@ function HomeScreen({ T, dark, setDark, unreadAlerts = 0, presence, connState, m
         .sort((a, b) => (b.lastMessage?.time || b.createdAt || 0) - (a.lastMessage?.time || a.createdAt || 0));
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card, position: "relative" }}>
       <div style={{ padding: "14px 16px 12px", borderBottom: `1px solid ${T.border}` }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 9, minWidth: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, flexShrink: 1 }}>
             <div style={{ width: 32, height: 32, borderRadius: 10, background: brandGradient, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
               <MessageSquare size={17} color="#fff" />
             </div>
-            <h1 style={{ fontSize: 19, fontWeight: 800, margin: 0, color: T.text, letterSpacing: -0.3 }}>Chatnova</h1>
+            <h1 style={{ fontSize: 18, fontWeight: 800, margin: 0, color: T.text, letterSpacing: -0.3, whiteSpace: "nowrap" }}>Chatnova</h1>
             {connState && <LiveStatusPill T={T} connState={connState} myOnlineDevices={myOnlineDevices} onClick={onOpenLiveModal} />}
           </div>
-          <div style={{ display: "flex", gap: 2, alignItems: "center" }}>
+          <div style={{ display: "flex", gap: 4, alignItems: "center", flexShrink: 0 }}>
             <button className="cn-icon-btn" title={dark ? "Light mode" : "Dark mode"} onClick={() => setDark?.((v) => !v)}>
               {dark ? <Sun size={17} color={T.textMuted} /> : <Moon size={17} color={T.textMuted} />}
             </button>
-            <button className="cn-icon-btn" title="Voice assistant" onClick={onOpenVoice}><Mic size={17} color={T.textMuted} /></button>
-            <button className="cn-icon-btn" title="New chat or group" onClick={onOpenNewChat || onOpenCreateGroup}><Plus size={19} color={T.textMuted} /></button>
-            <button title="Profile & settings" onClick={onOpenProfile} style={{ marginLeft: 4 }}><Avatar name={me?.name || "?"} size={32} color={me?.avatarColor} avatarUrl={me?.avatarUrl} /></button>
+            <button
+              title="Add number or start new chat"
+              onClick={onOpenNewChat || onOpenCreateGroup}
+              style={{ display: "inline-flex", alignItems: "center", gap: 4, background: "rgba(0,168,132,0.14)", color: green, borderRadius: 999, padding: "5px 10px", fontSize: 12, fontWeight: 700, whiteSpace: "nowrap" }}
+            >
+              <Plus size={14} /> New
+            </button>
+            <button title="Profile & settings" onClick={onOpenProfile} style={{ marginLeft: 2, flexShrink: 0 }}><Avatar name={me?.name || "?"} size={32} color={me?.avatarColor} avatarUrl={me?.avatarUrl} /></button>
           </div>
         </div>
         <div className="cn-input-focus" style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 12, background: T.bg, border: `1px solid transparent`, borderRadius: 12, padding: "8px 12px" }}>
@@ -1598,6 +1757,7 @@ function HomeScreen({ T, dark, setDark, unreadAlerts = 0, presence, connState, m
       <div style={{ display: "flex", gap: 6, padding: "10px 14px", borderBottom: `1px solid ${T.border}`, overflowX: "auto" }}>
         {[
           { icon: Bot, label: "AI", onClick: onOpenAI, color: "#6C5CE7" },
+          { icon: Mic, label: "Voice", onClick: onOpenVoice, color: "#0D9488" },
           { icon: Users, label: "Contacts", onClick: onOpenContacts, color: "#E11D48" },
           { icon: Layers, label: "Communities", onClick: onOpenCommunities, color: "#7C3AED" },
           { icon: Megaphone, label: "Channels", onClick: onOpenChannels, color: "#EA580C" },
@@ -1721,6 +1881,13 @@ function HomeScreen({ T, dark, setDark, unreadAlerts = 0, presence, connState, m
           })
         )}
       </div>
+      <button
+        onClick={onOpenNewChat || onOpenCreateGroup}
+        title="Add friend number / New chat"
+        style={{ position: "absolute", right: 16, bottom: 18, width: 52, height: 52, borderRadius: 16, background: brandGradient, color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 8px 24px rgba(0,168,132,0.4)", zIndex: 15 }}
+      >
+        <Plus size={24} />
+      </button>
     </div>
   );
 }
@@ -4072,6 +4239,13 @@ function IncomingCallModal({ T, incoming, onAccept, onReject }) {
 /* ---------------- Device Manager (Multi-device Login) ---------------- */
 function DeviceManagerScreen({ T, onBack }) {
   const [devices, setDevices] = useState([]);
+  const [pairCode, setPairCode] = useState("");
+  const [scanning, setScanning] = useState(false);
+  const [linkMsg, setLinkMsg] = useState("");
+  const [linkErr, setLinkErr] = useState("");
+  const [linkBusy, setLinkBusy] = useState(false);
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
   const myDeviceId = localStorage.getItem("pc_device_id");
 
   const refresh = () => api.getDevices().then(setDevices);
@@ -4087,6 +4261,83 @@ function DeviceManagerScreen({ T, onBack }) {
     };
   }, []);
 
+  const stopScan = useCallback(() => {
+    setScanning(false);
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+  }, []);
+  useEffect(() => () => stopScan(), [stopScan]);
+
+  const approveLink = useCallback(async (payload) => {
+    setLinkErr("");
+    setLinkMsg("");
+    setLinkBusy(true);
+    try {
+      const res = await api.qrApprove(payload);
+      setLinkMsg(`Linked "${res.linkedDevice || "device"}" successfully!`);
+      setPairCode("");
+      stopScan();
+      refresh();
+    } catch (e) {
+      setLinkErr(e.message || "Could not link device");
+    } finally {
+      setLinkBusy(false);
+    }
+  }, [stopScan]);
+
+  const startCameraScan = async () => {
+    setLinkErr("");
+    setLinkMsg("");
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setLinkErr("Camera unavailable on this connection — enter the 6-character pairing code below instead.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      streamRef.current = stream;
+      setScanning(true);
+      setTimeout(() => {
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          videoRef.current.play().catch(() => {});
+        }
+      }, 60);
+    } catch (e) {
+      setLinkErr("Camera permission denied — enter the 6-character pairing code below instead.");
+    }
+  };
+
+  useEffect(() => {
+    if (!scanning) return;
+    let cancelled = false;
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    const tick = () => {
+      if (cancelled) return;
+      const video = videoRef.current;
+      if (video && video.readyState === video.HAVE_ENOUGH_DATA) {
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const found = jsQR(img.data, img.width, img.height);
+        if (found?.data) {
+          try {
+            const parsed = JSON.parse(found.data);
+            if (parsed.t === "chatnova-link" && parsed.sid && parsed.sec) {
+              cancelled = true;
+              approveLink({ sessionId: parsed.sid, secret: parsed.sec });
+              return;
+            }
+          } catch {}
+        }
+      }
+      requestAnimationFrame(tick);
+    };
+    const raf = requestAnimationFrame(tick);
+    return () => { cancelled = true; cancelAnimationFrame(raf); };
+  }, [scanning, approveLink]);
+
   const revoke = async (id) => { await api.revokeDevice(id); refresh(); };
   const logoutOthers = async () => { await api.logoutOtherDevices(myDeviceId); refresh(); };
 
@@ -4097,6 +4348,41 @@ function DeviceManagerScreen({ T, onBack }) {
         <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text }}>Linked devices</p>
       </div>
       <div style={{ flex: 1, overflowY: "auto", padding: 14 }}>
+        <div style={{ background: T.bg, border: `1px solid ${T.border}`, borderRadius: 14, padding: 12, marginBottom: 16 }}>
+          <p style={{ margin: "0 0 6px", fontSize: 13, fontWeight: 700, color: T.text }}>Link a new device</p>
+          <p style={{ margin: "0 0 10px", fontSize: 11.5, color: T.textMuted, lineHeight: 1.4 }}>
+            Scan the QR code on the other device's Chatnova login screen, or type its 6-character pairing code.
+          </p>
+          {scanning ? (
+            <div style={{ marginBottom: 10 }}>
+              <video ref={videoRef} playsInline muted style={{ width: "100%", borderRadius: 12, background: "#000", maxHeight: 220, objectFit: "cover" }} />
+              <button onClick={stopScan} style={{ marginTop: 6, fontSize: 12, fontWeight: 700, color: "#EF4444" }}>Cancel camera</button>
+            </div>
+          ) : (
+            <button onClick={startCameraScan} style={{ width: "100%", marginBottom: 10, display: "flex", alignItems: "center", justifyContent: "center", gap: 6, background: brandGradient, color: "#fff", borderRadius: 10, padding: "10px 12px", fontSize: 12.5, fontWeight: 700 }}>
+              <QrCode size={16} /> Scan QR Code
+            </button>
+          )}
+          <div style={{ display: "flex", gap: 6 }}>
+            <input
+              value={pairCode}
+              onChange={(e) => setPairCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6))}
+              onKeyDown={(e) => e.key === "Enter" && pairCode.length === 6 && approveLink({ code: pairCode })}
+              placeholder="Pairing code (e.g. K7M9P2)"
+              style={{ flex: 1, border: `1px solid ${T.border}`, borderRadius: 10, padding: "8px 10px", fontSize: 13, fontWeight: 700, letterSpacing: 2, background: T.card, color: T.text }}
+            />
+            <button
+              disabled={linkBusy || pairCode.length !== 6}
+              onClick={() => approveLink({ code: pairCode })}
+              style={{ background: pairCode.length === 6 ? brandGradient : T.border, color: "#fff", borderRadius: 10, padding: "0 14px", fontSize: 12.5, fontWeight: 700 }}
+            >
+              {linkBusy ? "…" : "Link"}
+            </button>
+          </div>
+          {linkMsg && <p style={{ margin: "8px 0 0", fontSize: 12, fontWeight: 600, color: green }}>{linkMsg}</p>}
+          {linkErr && <p style={{ margin: "8px 0 0", fontSize: 12, color: "#EF4444" }}>{linkErr}</p>}
+        </div>
+
         <p style={{ fontSize: 11.5, color: T.textMuted, marginBottom: 10 }}>
           Your account can be logged in on multiple devices at once. Remove any device you don't recognize.
         </p>
@@ -6433,6 +6719,7 @@ export default function App() {
   };
 
   const logout = () => {
+    api.logout();
     api.logoutLocal();
     disconnectSocket();
     setMe(null);

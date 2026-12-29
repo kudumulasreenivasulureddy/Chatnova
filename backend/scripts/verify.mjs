@@ -49,6 +49,56 @@ try {
   });
   assert(fbEmpty.status === 400, "POST /api/auth/firebase-exchange rejects missing idToken (400)");
 
+  const emailReg = await (await fetch(`${BASE}/api/auth/email/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: "Verify User", email: "verify@chatnova.test", password: "password123", phone: "9888877777", deviceId: "verify-email" }),
+  })).json();
+  assert(Boolean(emailReg.accessToken) && emailReg.user?.email === "verify@chatnova.test", "POST /api/auth/email/register created real scrypt account");
+
+  const emailBad = await fetch(`${BASE}/api/auth/email/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: "verify@chatnova.test", password: "wrongpassword" }),
+  });
+  assert(emailBad.status === 401, "POST /api/auth/email/login rejects wrong password (401)");
+
+  const emailOk = await (await fetch(`${BASE}/api/auth/email/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: "verify@chatnova.test", password: "password123", deviceId: "verify-email" }),
+  })).json();
+  assert(Boolean(emailOk.accessToken), "POST /api/auth/email/login succeeded with valid password");
+
+  const qrInit = await (await fetch(`${BASE}/api/auth/qr/init`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ deviceName: "Verify Laptop" }),
+  })).json();
+  assert(Boolean(qrInit.sessionId && qrInit.secret && qrInit.code?.length === 6), "POST /api/auth/qr/init created live pairing challenge");
+
+  const qrApprove = await (await fetch(`${BASE}/api/auth/qr/approve`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${emailOk.accessToken}` },
+    body: JSON.stringify({ code: qrInit.code }),
+  })).json();
+  assert(qrApprove.ok === true, "POST /api/auth/qr/approve linked device by 6-char code");
+
+  const qrStatus = await (await fetch(`${BASE}/api/auth/qr/status/${qrInit.sessionId}?secret=${qrInit.secret}`)).json();
+  assert(qrStatus.status === "approved" && Boolean(qrStatus.accessToken), "GET /api/auth/qr/status returned linked session JWT");
+
+  const logoutRes = await fetch(`${BASE}/api/auth/logout`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${emailOk.accessToken}` },
+    body: JSON.stringify({ deviceId: "verify-email" }),
+  });
+  assert(logoutRes.ok, "POST /api/auth/logout revoked session");
+
+  const afterLogoutMe = await fetch(`${BASE}/api/users/me`, {
+    headers: { Authorization: `Bearer ${emailOk.accessToken}` },
+  });
+  assert(afterLogoutMe.status === 401, "GET /api/users/me rejects revoked session (401)");
+
   await fetch(`${BASE}/api/auth/send-otp`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

@@ -118,6 +118,28 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ idToken, deviceId: getDeviceId(), deviceName: getDeviceName(), ...extra }),
     }),
+  emailRegister: ({ name, email, password, phone }) =>
+    request("/auth/email/register", {
+      method: "POST",
+      body: JSON.stringify({ name, email, password, phone, deviceId: getDeviceId(), deviceName: getDeviceName() }),
+    }),
+  emailLogin: ({ email, password }) =>
+    request("/auth/email/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password, deviceId: getDeviceId(), deviceName: getDeviceName() }),
+    }),
+  qrInit: () =>
+    request("/auth/qr/init", {
+      method: "POST",
+      body: JSON.stringify({ deviceId: getDeviceId(), deviceName: getDeviceName() }),
+    }),
+  qrStatus: (sessionId, secret) =>
+    request(`/auth/qr/status/${encodeURIComponent(sessionId)}?secret=${encodeURIComponent(secret)}`),
+  qrApprove: (payload) =>
+    request("/auth/qr/approve", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   getChats: () => request("/chats"),
   getChat: (chatId) => request(`/chats/${chatId}`),
@@ -301,6 +323,7 @@ export const api = {
     return data;
   },
 
+  logout: () => request("/auth/logout", { method: "POST", body: JSON.stringify({ deviceId: getDeviceId() }) }).catch(() => {}),
   logoutLocal() {
     localStorage.removeItem("pc_access_token");
     localStorage.removeItem("pc_refresh_token");

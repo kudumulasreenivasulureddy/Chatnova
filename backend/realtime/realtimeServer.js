@@ -12,6 +12,7 @@ const SERVER_STARTED_AT = Date.now();
 const TYPING_TTL_MS = 5000;
 
 let ioRef = null;
+let qrNspRef = null;
 let dbChangeUnsub = null;
 const onlineUsers = new Map(); // userId -> Set<socketId>
 const userLastSeen = new Map(); // userId -> timestamp
@@ -84,6 +85,11 @@ export function getRealtimeStats() {
 export function emitToUser(userId, event, payload) {
   if (!ioRef || !userId) return;
   ioRef.to(`user:${userId}`).emit(event, payload);
+}
+
+export function emitQrApproved(sessionId, payload) {
+  if (!qrNspRef || !sessionId) return;
+  qrNspRef.to(`qr:${sessionId}`).emit("qr:approved", payload);
 }
 
 export function emitToAll(event, payload) {
@@ -625,6 +631,18 @@ export function createRealtimeServer(httpServer, { allowedOrigins = "*" } = {}) 
       const mySocketCount = onlineUsers.get(userId)?.size || 1;
       io.to(`user:${userId}`).emit("devices:online-count", { count: mySocketCount });
     })().catch(() => {});
+  });
+
+  // Dedicated unauthenticated namespace strictly for WhatsApp-style QR device linking.
+  // Isolated from authenticated chat/DB events — sockets can only watch their random sessionId room.
+  const qrNsp = io.of("/qr");
+  qrNspRef = qrNsp;
+  qrNsp.on("connection", (socket) => {
+    socket.on("qr:watch", ({ sessionId } = {}) => {
+      const id = String(sessionId || "").trim();
+      if (!/^[a-zA-Z0-9_-]{12,64}$/.test(id)) return;
+      socket.join(`qr:${id}`);
+    });
   });
 
   return io;

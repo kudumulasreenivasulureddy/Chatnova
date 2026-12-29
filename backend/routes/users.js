@@ -8,12 +8,20 @@ router.use(requireAuth);
 
 const USERNAME_RE = /^[a-z0-9_]{3,20}$/;
 
+function sanitizeUser(u) {
+  if (!u) return null;
+  const { passwordHash, passwordSalt, ...safe } = u;
+  return safe;
+}
+
 // GET /api/users/me
 router.get("/me", async (req, res) => {
   await db.read();
   const user = db.data.users.find((u) => u.id === req.userId);
   if (!user) return res.status(404).json({ error: "User not found" });
-  res.json(user);
+  const activeSession = Array.isArray(db.data.sessions) && db.data.sessions.some((s) => s.userId === user.id && (!req.deviceId || s.deviceId === req.deviceId));
+  if (!activeSession) return res.status(401).json({ error: "Session revoked or expired. Please sign in again." });
+  res.json(sanitizeUser(user));
 });
 
 // GET /api/users/username-available/:username
@@ -57,7 +65,7 @@ router.patch("/me", async (req, res) => {
     avatarUrl: user.avatarUrl || null,
     username: user.username || null,
   });
-  res.json(user);
+  res.json(sanitizeUser(user));
 });
 
 // DELETE /api/users/me — permanently delete my account and scrub personal data.

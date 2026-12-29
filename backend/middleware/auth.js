@@ -11,6 +11,7 @@ export function requireAuth(req, res, next) {
   try {
     const payload = verifyAccessToken(token);
     req.userId = payload.userId;
+    req.deviceId = payload.deviceId || null;
     next();
   } catch (e) {
     // Distinguish expired vs invalid so the frontend knows when to call /auth/refresh
