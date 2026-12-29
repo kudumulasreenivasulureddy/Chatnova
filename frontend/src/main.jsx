@@ -59,13 +59,17 @@ ReactDOM.createRoot(document.getElementById("root")).render(
   </React.StrictMode>
 );
 
+// Unregister older service workers & clear stale shell caches once so tabs never
+// get stuck in an auto-reload loop or serve outdated bundles.
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", async () => {
-    try {
-      const reg = await navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`);
-      // Check for updates quietly in the background — never force window.location.reload()
-      // mid-session, because reloading while the user is typing wipes their inputs/drafts!
-      reg.update().catch(() => {});
-    } catch { /* offline or blocked */ }
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.getRegistrations()
+      .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+      .catch(() => {});
+    if ("caches" in window) {
+      caches.keys()
+        .then((keys) => Promise.all(keys.filter((k) => k.startsWith("chatnova-shell-")).map((k) => caches.delete(k))))
+        .catch(() => {});
+    }
   });
 }
