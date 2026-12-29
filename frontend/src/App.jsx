@@ -843,6 +843,7 @@ function LoginScreen({ T, onLoggedIn }) {
   const [email, setEmail] = useState("");
   const [emailPhone, setEmailPhone] = useState("");
   const [password, setPassword] = useState("");
+  const [showPass, setShowPass] = useState(false);
   const [createAccount, setCreateAccount] = useState(false);
   // Real WhatsApp-style QR Device Linking state
   const [qrState, setQrState] = useState(null); // { sessionId, secret, code, dataUrl, expiresAt }
@@ -1055,14 +1056,24 @@ function LoginScreen({ T, onLoggedIn }) {
                 />
               </div>
             )}
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && email && password && (!createAccount || fullName) && handleEmailLogin()}
-              placeholder={createAccount ? "Create password (min 6 chars)" : "Password"}
-              style={{ width: "100%", border: `1.5px solid ${T.border}`, borderRadius: 12, padding: "11px 13px", fontSize: 14, background: T.bg, color: T.text }}
-            />
+            <div style={{ display: "flex", alignItems: "center", border: `1.5px solid ${T.border}`, borderRadius: 12, background: T.bg, paddingRight: 8 }}>
+              <input
+                type={showPass ? "text" : "password"}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && email && password && (!createAccount || fullName) && handleEmailLogin()}
+                placeholder={createAccount ? "Create password (min 6 chars)" : "Password"}
+                style={{ border: "none", outline: "none", flex: 1, padding: "11px 13px", fontSize: 14, background: "transparent", color: T.text }}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPass((v) => !v)}
+                title={showPass ? "Hide password" : "Show password"}
+                style={{ padding: 4, display: "flex", alignItems: "center", color: T.textMuted }}
+              >
+                {showPass ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </div>
             {(() => {
               const canSubmit = Boolean(email && password && (!createAccount || fullName.trim()));
               return (

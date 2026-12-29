@@ -398,8 +398,11 @@ router.post("/email/login", otpVerifyLimiter, async (req, res) => {
 
   await db.read();
   const user = db.data.users.find((u) => u.email && u.email.toLowerCase() === email);
-  if (!user || !user.passwordHash || !verifyPassword(password, user.passwordHash, user.passwordSalt)) {
-    return res.status(401).json({ error: "Invalid email or password" });
+  if (!user) {
+    return res.status(401).json({ error: "No account found for this email. Tap 'Create an account' below to register." });
+  }
+  if (!user.passwordHash || !verifyPassword(password, user.passwordHash, user.passwordSalt)) {
+    return res.status(401).json({ error: "Incorrect password. Please check and try again." });
   }
   user.lastSeen = Date.now();
   const session = await issueUserSession(req, user, { deviceId, deviceName, isNewUser: false });
