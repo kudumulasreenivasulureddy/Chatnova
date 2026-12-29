@@ -63,14 +63,9 @@ if ("serviceWorker" in navigator) {
   window.addEventListener("load", async () => {
     try {
       const reg = await navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`);
+      // Check for updates quietly in the background — never force window.location.reload()
+      // mid-session, because reloading while the user is typing wipes their inputs/drafts!
       reg.update().catch(() => {});
-
-      let reloading = false;
-      navigator.serviceWorker.addEventListener("controllerchange", () => {
-        if (reloading) return;
-        reloading = true;
-        window.location.reload();
-      });
     } catch { /* offline or blocked */ }
   });
 }

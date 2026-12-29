@@ -1452,8 +1452,10 @@ function ContactsScreen({ T, presence, onBack, onOpenChat, onNotify }) {
   const [directory, setDirectory] = useState([]);
   const [matches, setMatches] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [name, setName] = useState("");
-  const [phone, setPhone] = useState("");
+  const [name, setName] = useState(() => sessionStorage.getItem("cn_contact_draft_name") || "");
+  const [phone, setPhone] = useState(() => sessionStorage.getItem("cn_contact_draft_phone") || "");
+  useEffect(() => { sessionStorage.setItem("cn_contact_draft_name", name); }, [name]);
+  useEffect(() => { sessionStorage.setItem("cn_contact_draft_phone", phone); }, [phone]);
   const [searchQ, setSearchQ] = useState("");
   const [error, setError] = useState("");
   const [infoMsg, setInfoMsg] = useState("");
@@ -1531,6 +1533,8 @@ function ContactsScreen({ T, presence, onBack, onOpenChat, onNotify }) {
     try {
       const res = await api.connectByPhone(phone, cleanName, { inviteOrigin: window.location.origin });
       setName(""); setPhone("");
+      sessionStorage.removeItem("cn_contact_draft_name");
+      sessionStorage.removeItem("cn_contact_draft_phone");
       await refresh();
       if (res.status === "connected" && res.chat) {
         onNotify?.({ title: "Connected!", body: `Chat opened with ${res.user?.name || cleanName}.`, tone: "success" });
