@@ -1551,7 +1551,9 @@ function ContactsScreen({ T, presence, onBack, onOpenChat, onNotify }) {
     catch (e) { setError(e.message); }
   };
 
-  const peopleToShow = matches.length > 0 || searchQ.trim().length >= 2 ? matches : directory;
+  const activeFilter = searchQ.trim().length >= 2 ? searchQ.trim() : (phone.length >= 4 ? phone : "");
+  const hasFilter = activeFilter.length > 0;
+  const peopleToShow = hasFilter ? matches : directory;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
@@ -1660,7 +1662,7 @@ function ContactsScreen({ T, presence, onBack, onOpenChat, onNotify }) {
             {peopleToShow.length > 0 ? (
               <>
                 <p style={{ margin: 0, padding: "14px 14px 4px", fontSize: 11, fontWeight: 700, color: T.textFaint, textTransform: "uppercase" }}>
-                  {matches.length > 0 || searchQ.trim().length >= 2 ? "Matching Friends" : "People on Chatnova"}
+                  {hasFilter ? `Matching Friends (${peopleToShow.length})` : "People on Chatnova"}
                 </p>
                 {peopleToShow.map((u) => (
                   <div key={u.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 14px" }}>
@@ -1681,10 +1683,26 @@ function ContactsScreen({ T, presence, onBack, onOpenChat, onNotify }) {
                   </div>
                 ))}
               </>
+            ) : hasFilter ? (
+              <div style={{ margin: "18px 14px", padding: "14px", borderRadius: 12, background: T.bg, border: `1px solid ${T.border}`, textAlign: "center" }}>
+                <p style={{ margin: "0 0 4px", fontSize: 13, fontWeight: 700, color: T.text }}>
+                  No Chatnova user found matching "{activeFilter}"
+                </p>
+                <p style={{ margin: "0 0 10px", fontSize: 12, color: T.textMuted, lineHeight: 1.45 }}>
+                  {phone.length >= 4 && phone.length < 10
+                    ? `Enter ${10 - phone.length} more digit${10 - phone.length === 1 ? "" : "s"} (10 total) to save and invite +91 ${phone} via SMS or WhatsApp.`
+                    : phone.length === 10
+                      ? `Tap "Add & Connect / Invite" above to save +91 ${phone} and send an invite link.`
+                      : "Try a different name, email, username, or enter a full 10-digit phone number above."}
+                </p>
+                <button onClick={() => { setSearchQ(""); setPhone(""); }} style={{ fontSize: 12, fontWeight: 700, color: green }}>
+                  Show all users
+                </button>
+              </div>
             ) : (
               data.onApp.length === 0 && data.notOnApp.length === 0 && (
                 <p style={{ textAlign: "center", marginTop: 32, color: T.textFaint, fontSize: 13 }}>
-                  {searchQ.trim().length >= 2 ? "No matching friends found." : "No other users registered yet — invite a friend above!"}
+                  No other users registered yet — invite a friend above!
                 </p>
               )
             )}
