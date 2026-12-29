@@ -450,11 +450,32 @@ router.post("/email/register", otpVerifyLimiter, async (req, res) => {
   if (phone && phone.length !== 10) return res.status(400).json({ error: "Phone number must be 10 digits (or leave blank)" });
 
   await db.read();
-  if (db.data.users.some((u) => u.email && u.email.toLowerCase() === email)) {
-    return res.status(409).json({ error: "An account with this email already exists. Please sign in." });
+  const existingEmailUser = db.data.users.find((u) => u.email && u.email.toLowerCase() === email);
+  if (existingEmailUser) {
+    // If the user already registered with this email and supplied the matching password, sign them straight in.
+    if (existingEmailUser.passwordHash && verifyPassword(password, existingEmailUser.passwordHash, existingEmailUser.passwordSalt)) {
+      existingEmailUser.lastSeen = Date.now();
+      const session = await issueUserSession(req, existingEmailUser, { deviceId, deviceName, isNewUser: false });
+      return res.json({ ...session, provider: "email", existing: true });
+    }
+    return res.status(409).json({ error: "An account with this email already exists. Switch to Sign In and check your password." });
   }
-  if (phone && db.data.users.some((u) => u.phone === phone)) {
-    return res.status(409).json({ error: "This phone number is already registered. Sign in with that account." });
+
+  const existingPhoneUser = phone ? db.data.users.find((u) => u.phone === phone) : null;
+  if (existingPhoneUser) {
+    // Upgrade legacy passwordless phone-only accounts (no email/password yet) when no real SMS gateway is active.
+    if (!existingPhoneUser.email && !existingPhoneUser.passwordHash && !getSmsConfig().configured) {
+      const { hash, salt } = hashPassword(password);
+      existingPhoneUser.name = name || existingPhoneUser.name;
+      existingPhoneUser.email = email;
+      existingPhoneUser.passwordHash = hash;
+      existingPhoneUser.passwordSalt = salt;
+      existingPhoneUser.authMethod = "email";
+      existingPhoneUser.lastSeen = Date.now();
+      const session = await issueUserSession(req, existingPhoneUser, { deviceId, deviceName, isNewUser: false });
+      return res.json({ ...session, provider: "email", upgradedLegacyAccount: true });
+    }
+    return res.status(409).json({ error: "This phone number is already linked to another account. Sign in with that email, or leave Phone blank." });
   }
 
   const { hash, salt } = hashPassword(password);

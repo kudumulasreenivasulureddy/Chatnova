@@ -80,6 +80,13 @@ try {
   })).json();
   assert(Boolean(emailOk.accessToken), "POST /api/auth/email/login succeeded with valid password");
 
+  const emailReReg = await (await fetch(`${BASE}/api/auth/email/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: "Verify User", email: "verify@chatnova.test", password: "password123", deviceId: "verify-email" }),
+  })).json();
+  assert(Boolean(emailReReg.accessToken) && emailReReg.existing === true, "POST /api/auth/email/register signs straight in when email + password match");
+
   const qrInit = await (await fetch(`${BASE}/api/auth/qr/init`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
