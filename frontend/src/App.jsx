@@ -1063,13 +1063,25 @@ function LoginScreen({ T, onLoggedIn }) {
               placeholder={createAccount ? "Create password (min 6 chars)" : "Password"}
               style={{ width: "100%", border: `1.5px solid ${T.border}`, borderRadius: 12, padding: "11px 13px", fontSize: 14, background: T.bg, color: T.text }}
             />
-            <button
-              onClick={handleEmailLogin}
-              disabled={busy || !email || !password || (createAccount && !fullName.trim())}
-              style={{ marginTop: 14, width: "100%", background: (!email || !password || (createAccount && !fullName.trim())) ? T.border : brandGradient, color: "#fff", borderRadius: 13, padding: 13, fontWeight: 700, fontSize: 14.5, boxShadow: "0 8px 20px rgba(0,168,132,0.25)" }}
-            >
-              {busy ? "Please wait…" : createAccount ? "Create Account" : "Sign In"}
-            </button>
+            {(() => {
+              const canSubmit = Boolean(email && password && (!createAccount || fullName.trim()));
+              return (
+                <button
+                  onClick={handleEmailLogin}
+                  disabled={busy || !canSubmit}
+                  style={{
+                    marginTop: 14, width: "100%", borderRadius: 13, padding: 13, fontWeight: 700, fontSize: 14.5,
+                    background: canSubmit ? brandGradient : T.bg,
+                    color: canSubmit ? "#fff" : T.textFaint,
+                    border: canSubmit ? "none" : `1px solid ${T.border}`,
+                    boxShadow: canSubmit ? "0 8px 20px rgba(0,168,132,0.25)" : "none",
+                    cursor: canSubmit ? "pointer" : "not-allowed",
+                  }}
+                >
+                  {busy ? "Please wait…" : createAccount ? "Create Account" : "Sign In"}
+                </button>
+              );
+            })()}
             <div style={{ textAlign: "center", marginTop: 11 }}>
               <button onClick={() => { setCreateAccount((v) => !v); setError(""); }} style={{ fontSize: 12.5, fontWeight: 600, color: green }}>
                 {createAccount ? "Already have an account? Sign in" : "New to Chatnova? Create an account"}
@@ -1163,10 +1175,21 @@ function LoginScreen({ T, onLoggedIn }) {
                     onKeyDown={(e) => e.key === "Enter" && phone.length >= 10 && country.dial === "+91" && sendOtp()}
                     placeholder="98765 43210" style={{ border: "none", outline: "none", flex: 1, fontSize: 15.5, fontWeight: 600, background: "transparent", color: T.text }} />
                 </div>
-                <button onClick={sendOtp} disabled={phone.length < 10 || busy || country.dial !== "+91"}
-                  style={{ marginTop: 14, width: "100%", background: (phone.length < 10 || country.dial !== "+91") ? T.border : brandGradient, color: "#fff", borderRadius: 13, padding: 13, fontWeight: 700, fontSize: 14.5 }}>
-                  {busy ? "Sending code…" : "Send OTP"}
-                </button>
+                {(() => {
+                  const canSend = phone.length >= 10 && country.dial === "+91";
+                  return (
+                    <button onClick={sendOtp} disabled={!canSend || busy}
+                      style={{
+                        marginTop: 14, width: "100%", borderRadius: 13, padding: 13, fontWeight: 700, fontSize: 14.5,
+                        background: canSend ? brandGradient : T.bg,
+                        color: canSend ? "#fff" : T.textFaint,
+                        border: canSend ? "none" : `1px solid ${T.border}`,
+                        cursor: canSend ? "pointer" : "not-allowed",
+                      }}>
+                      {busy ? "Sending code…" : "Send OTP"}
+                    </button>
+                  );
+                })()}
               </>
             ) : (
               <>
@@ -1194,15 +1217,19 @@ function LoginScreen({ T, onLoggedIn }) {
           </>
         )}
 
-        <div style={{ display: "flex", alignItems: "center", gap: 10, margin: "14px 0 10px" }}>
-          <div style={{ flex: 1, height: 1, background: T.border }} />
-          <span style={{ fontSize: 10.5, fontWeight: 600, color: T.textFaint }}>OR</span>
-          <div style={{ flex: 1, height: 1, background: T.border }} />
-        </div>
-        <button onClick={handleGoogleLogin} disabled={busy}
-          style={{ width: "100%", border: `1px solid ${T.border}`, background: T.bg, color: T.text, borderRadius: 12, padding: "10px 12px", fontSize: 13, fontWeight: 700 }}>
-          Continue with Google
-        </button>
+        {isFirebaseConfigured() && (
+          <>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, margin: "14px 0 10px" }}>
+              <div style={{ flex: 1, height: 1, background: T.border }} />
+              <span style={{ fontSize: 10.5, fontWeight: 600, color: T.textFaint }}>OR</span>
+              <div style={{ flex: 1, height: 1, background: T.border }} />
+            </div>
+            <button onClick={handleGoogleLogin} disabled={busy}
+              style={{ width: "100%", border: `1px solid ${T.border}`, background: T.bg, color: T.text, borderRadius: 12, padding: "10px 12px", fontSize: 13, fontWeight: 700 }}>
+              Continue with Google
+            </button>
+          </>
+        )}
 
         {error && <p style={{ color: "#EF4444", fontSize: 12.5, marginTop: 10, fontWeight: 500 }}>{error}</p>}
 
