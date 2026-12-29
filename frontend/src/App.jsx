@@ -2269,7 +2269,21 @@ function ProfileScreen({ T, dark, setDark, me, setMe, onBack, onLogout, onOpenDe
         <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
         <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text }}>Profile</p>
       </div>
-      <div style={{ padding: 20 }}>
+      <div style={{ flex: 1, overflowY: "auto", padding: 20 }}>
+        {(me?.email || me?.phone) && (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, justifyContent: "center", marginBottom: 14 }}>
+            {me?.email && (
+              <span style={{ fontSize: 11.5, fontWeight: 600, color: T.textMuted, background: T.bg, border: `1px solid ${T.border}`, borderRadius: 999, padding: "4px 10px" }}>
+                {me.email}{me.emailVerified ? " ✓" : ""}
+              </span>
+            )}
+            {me?.phone && (
+              <span style={{ fontSize: 11.5, fontWeight: 600, color: T.textMuted, background: T.bg, border: `1px solid ${T.border}`, borderRadius: 999, padding: "4px 10px" }}>
+                +91 {me.phone}
+              </span>
+            )}
+          </div>
+        )}
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 8, marginBottom: 20 }}>
           <div style={{ position: "relative" }}>
             <Avatar name={name || "?"} size={80} color={me?.avatarColor} avatarUrl={me?.avatarUrl} />
@@ -2303,7 +2317,12 @@ function ProfileScreen({ T, dark, setDark, me, setMe, onBack, onLogout, onOpenDe
         <input value={status} onChange={(e) => setStatus(e.target.value)} placeholder="Hey there! I'm using Chatnova"
           style={{ width: "100%", marginTop: 4, marginBottom: 18, border: `1px solid ${T.border}`, borderRadius: 12, padding: 10, fontSize: 14, background: T.bg, color: T.text }} />
         <button onClick={save} disabled={usernameStatus === "taken" || usernameStatus === "invalid"}
-          style={{ width: "100%", background: (usernameStatus === "taken" || usernameStatus === "invalid") ? T.border : brandGradient, color: "#fff", borderRadius: 12, padding: 12, fontWeight: 700, fontSize: 13.5 }}>
+          style={{
+            width: "100%", borderRadius: 12, padding: 12, fontWeight: 700, fontSize: 13.5,
+            background: (usernameStatus === "taken" || usernameStatus === "invalid") ? T.bg : brandGradient,
+            color: (usernameStatus === "taken" || usernameStatus === "invalid") ? T.textFaint : "#fff",
+            border: (usernameStatus === "taken" || usernameStatus === "invalid") ? `1px solid ${T.border}` : "none",
+          }}>
           {saved ? "Saved ✓" : "Save changes"}
         </button>
 
