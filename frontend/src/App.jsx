@@ -1433,7 +1433,12 @@ function AppLockScreen({ T, onUnlock }) {
       {error && <p style={{ color: "#E0708A", fontSize: 11.5, marginTop: 10 }}>{error}</p>}
 
       <button onClick={submitPin} disabled={pin.length < 4 || busy}
-        style={{ marginTop: 18, width: 200, background: pin.length < 4 ? T.border : brandGradient, color: "#fff", borderRadius: 14, padding: 13, fontWeight: 700, fontSize: 13.5 }}>
+        style={{
+          marginTop: 18, width: 200, borderRadius: 14, padding: 13, fontWeight: 700, fontSize: 13.5,
+          background: pin.length < 4 ? T.bg : brandGradient,
+          color: pin.length < 4 ? T.textFaint : "#fff",
+          border: pin.length < 4 ? `1px solid ${T.border}` : "none",
+        }}>
         {busy ? "Checking…" : "Unlock"}
       </button>
 
@@ -2778,7 +2783,12 @@ function CreateGroupScreen({ T, onBack, onCreated }) {
           <input value={joinCode} onChange={(e) => setJoinCode(e.target.value)} placeholder="Enter invite code"
             style={{ flex: 1, border: `1px solid ${T.border}`, borderRadius: 10, padding: 9, fontSize: 13, background: T.bg, color: T.text }} />
           <button onClick={joinViaCode} disabled={joinBusy || !joinCode.trim()}
-            style={{ background: !joinCode.trim() ? T.border : brandGradient, color: "#fff", borderRadius: 10, padding: "9px 14px", fontWeight: 700, fontSize: 12.5 }}>
+            style={{
+              borderRadius: 10, padding: "9px 14px", fontWeight: 700, fontSize: 12.5,
+              background: !joinCode.trim() ? T.bg : brandGradient,
+              color: !joinCode.trim() ? T.textFaint : "#fff",
+              border: !joinCode.trim() ? `1px solid ${T.border}` : "none",
+            }}>
             Join
           </button>
         </div>
@@ -2792,7 +2802,7 @@ function CreateGroupScreen({ T, onBack, onCreated }) {
           <Lock size={15} color={isSecret ? violet : T.textMuted} />
           <div style={{ flex: 1, textAlign: "left" }}>
             <p style={{ margin: 0, fontSize: 12.5, fontWeight: 700, color: T.text }}>Secret Chat</p>
-            <p style={{ margin: 0, fontSize: 10.5, color: T.textFaint }}>End-to-end encrypted, one other person (see ENCRYPTION.md)</p>
+            <p style={{ margin: 0, fontSize: 10.5, color: T.textFaint }}>End-to-end encrypted, one-to-one private chat</p>
           </div>
           <span style={{ width: 36, height: 20, borderRadius: 999, background: isSecret ? violet : "#ccc", position: "relative", flexShrink: 0 }}>
             <span style={{ position: "absolute", top: 2, left: isSecret ? 18 : 2, width: 16, height: 16, borderRadius: "50%", background: "#fff" }} />
@@ -2815,7 +2825,12 @@ function CreateGroupScreen({ T, onBack, onCreated }) {
       </div>
       <div style={{ padding: 14 }}>
         <button onClick={create} disabled={!name.trim() || selected.length === 0 || busy}
-          style={{ width: "100%", background: !name.trim() || selected.length === 0 ? T.border : brandGradient, color: "#fff", borderRadius: 12, padding: 12, fontWeight: 700 }}>
+          style={{
+            width: "100%", borderRadius: 12, padding: 12, fontWeight: 700,
+            background: !name.trim() || selected.length === 0 ? T.bg : brandGradient,
+            color: !name.trim() || selected.length === 0 ? T.textFaint : "#fff",
+            border: !name.trim() || selected.length === 0 ? `1px solid ${T.border}` : "none",
+          }}>
           {busy ? "Creating…" : "Create group"}
         </button>
       </div>
@@ -3960,7 +3975,12 @@ function PollComposer({ T, onCancel, onSend }) {
         <button onClick={addOption} style={{ fontSize: 12, color: violet, fontWeight: 600, marginBottom: 10 }}>+ Add option</button>
       )}
       <button onClick={send} disabled={!canSend || busy}
-        style={{ width: "100%", background: !canSend ? T.border : brandGradient, color: "#fff", borderRadius: 10, padding: 10, fontWeight: 700, fontSize: 13 }}>
+        style={{
+          width: "100%", borderRadius: 10, padding: 10, fontWeight: 700, fontSize: 13,
+          background: !canSend ? T.bg : brandGradient,
+          color: !canSend ? T.textFaint : "#fff",
+          border: !canSend ? `1px solid ${T.border}` : "none",
+        }}>
         Send poll
       </button>
     </div>
@@ -4000,7 +4020,12 @@ function ForwardPicker({ T, onClose, onConfirm }) {
         </div>
         <div style={{ padding: 14 }}>
           <button onClick={() => onConfirm(selected)} disabled={selected.length === 0}
-            style={{ width: "100%", background: selected.length === 0 ? T.border : brandGradient, color: "#fff", borderRadius: 12, padding: 12, fontWeight: 700, fontSize: 13.5 }}>
+            style={{
+              width: "100%", borderRadius: 12, padding: 12, fontWeight: 700, fontSize: 13.5,
+              background: selected.length === 0 ? T.bg : brandGradient,
+              color: selected.length === 0 ? T.textFaint : "#fff",
+              border: selected.length === 0 ? `1px solid ${T.border}` : "none",
+            }}>
             Forward{selected.length > 0 ? ` (${selected.length})` : ""}
           </button>
         </div>
