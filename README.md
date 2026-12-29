@@ -10,11 +10,18 @@
 > 3. GitHub Actions automatically verifies the build and live API smoke test on every push (`Actions` tab).
 
 ## Production Architecture & Latest Upgrades
+- **Authentication & Multi-Device Linking (`backend/routes/auth.js`, `frontend/src/services/authService.js`):**
+  - Real `scrypt`-hashed **Email + Password** login & registration with server-side session revocation (`POST /api/auth/logout` + `GET /api/users/me` active-session enforcement).
+  - WhatsApp-style **QR Code & 6-character pairing code** device linking over a dedicated `/qr` Socket.IO namespace (`POST /api/auth/qr/init`, `POST /api/auth/qr/approve`, live camera scan with `jsQR`).
+  - Lifetime-free **6-digit Email OTP** (`backend/services/emailService.js`: Brevo 300/day, Resend 100/day, or webhook) — refuses to fake delivery when unconfigured.
+  - Modular **`OTP_PROVIDER`** toggle (`"firebase"` with Google/Email fallback or `"custom_api"` with Fast2SMS, MSG91, 2Factor, Twilio, Textbelt 1/day test, or Android-SIM webhook).
+- **Contacts & Friend Invites (`frontend/src/services/inviteService.js`, `backend/routes/users.js`):**
+  - Live `Contacts & Add Number` screen with `sessionStorage` draft persistence, 10-digit counter, privacy-safe partial 4+ digit / email / username / name search (`GET /api/users/find`), and `People on Chatnova` directory.
+  - Native `sms:+91...`, WhatsApp `wa.me/91...`, Instagram DM, Web Share, desktop Copy Link fallback, and future automated server SMS invite hook.
 - **Dedicated Realtime Server (`backend/realtime/realtimeServer.js`):** Authenticated Socket.IO with heartbeat, `connectionStateRecovery`, authorized chat rooms & WebRTC signaling, live presence + `lastSeen`, typing TTL, reconnect catch-up (`sync:missed`), remote device kick (`security:session-revoked`), and optional Redis adapter scaling (`REDIS_URL`).
-- **ACID SQLite WAL + CDC Database (`backend/db/databaseEngine.js`):** Built-in Node 24 `node:sqlite` engine with WAL mode, indexed `rt_records` + append-only `rt_change_log`, atomic online snapshots (`VACUUM INTO`), periodic WAL checkpoints, automatic `db.json` migration, and optional PostgreSQL `LISTEN/NOTIFY` bridge (`DATABASE_URL` + `docker-compose.yml`).
+- **ACID SQLite WAL + PostgreSQL Persistence (`backend/db/databaseEngine.js`, `backend/db/postgresAdapter.js`):** Built-in Node 24 `node:sqlite` engine with WAL mode, indexed `rt_records` + append-only `rt_change_log`, atomic online snapshots (`VACUUM INTO`), periodic WAL checkpoints, `PRIVATE_FIELDS` CDC scrubbing, and full JSONB cloud persistence via `DATABASE_URL` (free Neon/Supabase/Render Postgres — keeps accounts, sessions, contacts, and chats forever across restarts).
 - **Real-Time APIs (`backend/routes/realtimeApi.js`):** `/api/ping`, `/api/health`, `/api/realtime/status`, `/api/realtime/metrics` (with HTTP request latency/error counters), `/api/realtime/openapi.json`, `/api/realtime/db/stats`, `/api/realtime/db/changes`, live SSE `/api/realtime/db/stream`, indexed collection queries, batch delta sync, snapshots, WAL checkpoints, and formula-injection-safe **CSV/JSON exports**.
-- **Responsive Desktop Split-Pane + Mobile UI:** Modern emerald-teal design system (`Inter`, light/dark modes, dot-grid chat wallpaper), centered Login card with wake-up banner, reply-to quotes, in-chat search, drag-and-drop uploads, full-screen image lightbox, bouncing typing dots, clickable auto-links, unread tab title counter, audio chime toggle, live DB/QR modal, `AppErrorBoundary`, zero-dep gzip compression, and code-split Vite chunks.
-- **Self-Check:** Run `npm run check && npm run verify` anytime to verify backend syntax, SQLite WAL, login, metrics, OpenAPI, `replyTo`, and CSV exports.
+- **Self-Check:** Run `npm run check && npm run verify` anytime (**27/27 automated checks**: backend syntax, SQLite WAL, Email/QR/SMS/Firebase auth guards, logout revocation, sanitized user projections, 4-digit friend search, `replyTo`, metrics, OpenAPI, and CSV exports).
 
 ## V7 — AI Personal Assistant & Killer Features (complete)
 

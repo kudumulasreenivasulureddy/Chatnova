@@ -19,10 +19,29 @@ services:
       - key: NODE_VERSION
         value: 24
       - key: RP_ID
-        value: chatnova.onrender.com
+        value: chatnova-uvgn.onrender.com
       - key: RP_ORIGIN
-        value: https://chatnova.onrender.com
-# Optional persistent storage (requires paid plan):
+        value: https://chatnova-uvgn.onrender.com
+# Optional permanent free storage (Neon / Supabase PostgreSQL — keeps accounts & chats forever):
+#     - key: DATABASE_URL
+#       sync: false
+# Optional lifetime-free 6-digit Email OTP (Brevo 300/day or Resend 100/day):
+#     - key: EMAIL_PROVIDER
+#       value: brevo
+#     - key: EMAIL_API_KEY
+#       sync: false
+#     - key: EMAIL_FROM
+#       sync: false
+# Optional paid real SMS OTP (fast2sms | msg91 | 2factor | twilio):
+#     - key: SMS_PROVIDER
+#       sync: false
+#     - key: SMS_API_KEY
+#       sync: false
+#     - key: OTP_LENGTH
+#       value: "6"
+#     - key: REQUIRE_REAL_SMS
+#       value: "true"
+# Optional persistent disk (requires paid plan):
 #    plan: starter
 #    disk:
 #      name: chatnova-data
