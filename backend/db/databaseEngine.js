@@ -4,6 +4,8 @@ import crypto from "crypto";
 import { EventEmitter } from "events";
 import { fileURLToPath } from "url";
 
+import { createPostgresStateStore } from "./postgresAdapter.js";
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.join(__dirname, "..", "data");
 const BACKUP_DIR = path.join(__dirname, "..", "backups");
@@ -30,8 +32,10 @@ export const REALTIME_COLLECTIONS = [
 
 // Sensitive collections/fields that must never emit raw values in change feeds.
 const PRIVATE_FIELDS = {
-  users: ["appLock", "twoFactor", "webauthnCredentials"],
+  users: ["appLock", "twoFactor", "webauthnCredentials", "passwordHash", "passwordSalt"],
 };
+
+let pgStateStore = null;
 
 const changeBus = new EventEmitter();
 changeBus.setMaxListeners(200);
@@ -336,7 +340,27 @@ export async function createDatabaseEngine(defaultData) {
     const countRec = db.prepare("SELECT COUNT(*) AS n FROM rt_records").get()?.n || 0;
     const migratedMeta = db.prepare("SELECT value FROM rt_schema_meta WHERE key = 'migrated_from_json'").get();
 
-    if (countKv === 0 && countRec === 0 && !migratedMeta && fs.existsSync(jsonFile)) {
+    // If DATABASE_URL is set, use PostgreSQL as permanent cloud persistence across restarts/deploys.
+    if (process.env.DATABASE_URL) {
+      const store = await createPostgresStateStore();
+      if (store.enabled) {
+        pgStateStore = store;
+        try {
+          const remoteState = await store.loadState();
+          if (remoteState && typeof remoteState === "object") {
+            const merged = { ...structuredClone(defaultData), ...remoteState };
+            writeSnapshotTransactional(db, merged, { emitEvents: false });
+            console.log("[database] Hydrated full persistent state from PostgreSQL (DATABASE_URL)");
+          } else {
+            console.log("[database] PostgreSQL store connected (empty) — will persist all writes");
+          }
+        } catch (e) {
+          console.warn("[database] Could not load initial PostgreSQL state:", e.message);
+        }
+      }
+    }
+
+    if (!pgStateStore && countKv === 0 && countRec === 0 && !migratedMeta && fs.existsSync(jsonFile)) {
       try {
         const raw = fs.readFileSync(jsonFile, "utf8").trim();
         if (raw) {
@@ -362,6 +386,13 @@ export async function createDatabaseEngine(defaultData) {
       },
       async write(data) {
         writeSnapshotTransactional(db, data, { emitEvents: true });
+        if (pgStateStore?.enabled) {
+          try {
+            await pgStateStore.saveState(data);
+          } catch (e) {
+            console.warn("[database] PostgreSQL saveState failed:", e.message);
+          }
+        }
       },
     };
   } catch (err) {
@@ -432,6 +463,7 @@ export function getDbEngineInfo() {
   return {
     engine: engineMode,
     postgresConfigured: Boolean(process.env.DATABASE_URL),
+    postgresSynced: Boolean(pgStateStore?.enabled),
     journalMode,
     pageSize,
     fileName: activeDbFile ? path.basename(activeDbFile) : null,

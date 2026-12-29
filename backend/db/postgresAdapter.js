@@ -15,6 +15,66 @@ export function isPostgresConfigured() {
   return Boolean(process.env.DATABASE_URL);
 }
 
+function getPgSslOption() {
+  const flag = String(process.env.DATABASE_SSL || "").trim().toLowerCase();
+  if (flag === "false") return undefined;
+  if (flag === "true") return { rejectUnauthorized: false };
+  const url = String(process.env.DATABASE_URL || "");
+  if (/neon\.tech|supabase\.|render\.com|sslmode=require/i.test(url)) {
+    return { rejectUnauthorized: false };
+  }
+  return undefined;
+}
+
+/**
+ * Full persistent JSONB snapshot store in PostgreSQL (Neon / Supabase / Render Postgres).
+ * Lets free-plan ephemeral hosts (like Render Free) keep every user, password hash,
+ * session, contact, chat, and message forever across restarts and redeploys.
+ */
+export async function createPostgresStateStore() {
+  if (!isPostgresConfigured()) return { enabled: false, reason: "DATABASE_URL not set" };
+  try {
+    const pg = await import("pg");
+    const Pool = pg.default?.Pool || pg.Pool;
+    const pool = new Pool({
+      connectionString: process.env.DATABASE_URL,
+      ssl: getPgSslOption(),
+      max: Number(process.env.DATABASE_POOL_MAX || 5),
+      idleTimeoutMillis: 30000,
+    });
+
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS chatnova_kv_state (
+        key TEXT PRIMARY KEY,
+        data_json JSONB NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+
+    return {
+      enabled: true,
+      async loadState() {
+        const res = await pool.query("SELECT data_json FROM chatnova_kv_state WHERE key = 'primary'");
+        return res.rows[0]?.data_json || null;
+      },
+      async saveState(data) {
+        await pool.query(
+          `INSERT INTO chatnova_kv_state (key, data_json, updated_at)
+           VALUES ('primary', $1::jsonb, NOW())
+           ON CONFLICT (key) DO UPDATE SET data_json = EXCLUDED.data_json, updated_at = NOW()`,
+          [JSON.stringify(data)]
+        );
+      },
+      async close() {
+        await pool.end().catch(() => {});
+      },
+    };
+  } catch (e) {
+    console.warn("[database] PostgreSQL persistence unavailable:", e.message);
+    return { enabled: false, reason: e.message };
+  }
+}
+
 export async function initPostgresBridge(onNotify) {
   if (!isPostgresConfigured()) return { enabled: false, reason: "DATABASE_URL not set" };
   try {
