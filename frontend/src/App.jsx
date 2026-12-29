@@ -1453,10 +1453,18 @@ function AppLockScreen({ T, onUnlock }) {
 
 /* ---------------- Contacts (save name + phone; only matched ones show as chattable) ---------------- */
 function ContactsScreen({ T, presence, onBack, onOpenChat, onNotify }) {
-  const [data, setData] = useState({ onApp: [], notOnApp: [] });
-  const [directory, setDirectory] = useState([]);
+  const [data, setData] = useState(() => {
+    try { return JSON.parse(sessionStorage.getItem("cn_contacts_cache") || "null") || { onApp: [], notOnApp: [] }; }
+    catch { return { onApp: [], notOnApp: [] }; }
+  });
+  const [directory, setDirectory] = useState(() => {
+    try { return JSON.parse(sessionStorage.getItem("cn_dir_cache") || "null") || []; }
+    catch { return []; }
+  });
   const [matches, setMatches] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !sessionStorage.getItem("cn_dir_cache"));
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState("");
   const [name, setName] = useState(() => sessionStorage.getItem("cn_contact_draft_name") || "");
   const [phone, setPhone] = useState(() => sessionStorage.getItem("cn_contact_draft_phone") || "");
   useEffect(() => { sessionStorage.setItem("cn_contact_draft_name", name); }, [name]);
@@ -1469,13 +1477,33 @@ function ContactsScreen({ T, presence, onBack, onOpenChat, onNotify }) {
   const [inviteData, setInviteData] = useState(null);
 
   const refresh = useCallback(() => {
+    setRefreshing(true);
+    setLoadError("");
+    const timer = setTimeout(() => {
+      setLoading(false);
+      setRefreshing(false);
+      setLoadError("Taking longer than expected — tap Retry.");
+    }, 12000);
     Promise.all([
-      api.listContacts().catch(() => ({ onApp: [], notOnApp: [] })),
-      api.listUsers().catch(() => []),
+      api.listContacts(),
+      api.listUsers(),
     ]).then(([contacts, users]) => {
-      setData(contacts || { onApp: [], notOnApp: [] });
-      setDirectory(Array.isArray(users) ? users : []);
-    }).finally(() => setLoading(false));
+      const safeContacts = contacts || { onApp: [], notOnApp: [] };
+      const safeUsers = Array.isArray(users) ? users : [];
+      setData(safeContacts);
+      setDirectory(safeUsers);
+      try {
+        sessionStorage.setItem("cn_contacts_cache", JSON.stringify(safeContacts));
+        sessionStorage.setItem("cn_dir_cache", JSON.stringify(safeUsers));
+      } catch {}
+      setLoadError("");
+    }).catch((e) => {
+      setLoadError(e?.message || "Could not load contacts — tap Retry.");
+    }).finally(() => {
+      clearTimeout(timer);
+      setLoading(false);
+      setRefreshing(false);
+    });
   }, []);
 
   useEffect(() => {
@@ -1568,7 +1596,10 @@ function ContactsScreen({ T, presence, onBack, onOpenChat, onNotify }) {
     <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
         <button onClick={onBack}><ChevronLeft size={20} color={T.text} /></button>
-        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text }}>Contacts & Add Number</p>
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 14, color: T.text, flex: 1 }}>Contacts & Add Number</p>
+        <button className="cn-icon-btn" onClick={refresh} disabled={refreshing} title="Refresh contacts">
+          <RefreshCw size={16} color={refreshing ? green : T.textMuted} className={refreshing ? "cn-live-dot" : ""} />
+        </button>
       </div>
 
       <div style={{ padding: 14, borderBottom: `1px solid ${T.border}` }}>
@@ -1627,6 +1658,12 @@ function ContactsScreen({ T, presence, onBack, onOpenChat, onNotify }) {
       </div>
 
       <div style={{ flex: 1, overflowY: "auto" }}>
+        {loadError && (
+          <div style={{ margin: "10px 14px", padding: "9px 12px", borderRadius: 10, background: "rgba(239,68,68,0.1)", border: "1px solid rgba(239,68,68,0.3)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+            <span style={{ fontSize: 12, color: "#EF4444" }}>{loadError}</span>
+            <button onClick={refresh} style={{ fontSize: 12, fontWeight: 700, color: green, flexShrink: 0 }}>Retry</button>
+          </div>
+        )}
         {loading ? (
           <p style={{ textAlign: "center", marginTop: 40, color: T.textFaint, fontSize: 13 }}>Loading…</p>
         ) : (
