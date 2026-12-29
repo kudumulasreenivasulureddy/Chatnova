@@ -59,17 +59,15 @@ ReactDOM.createRoot(document.getElementById("root")).render(
   </React.StrictMode>
 );
 
-// Unregister older service workers & clear stale shell caches once so tabs never
-// get stuck in an auto-reload loop or serve outdated bundles.
+// Register passive sw.js (chatnova-shell-v5) so Chrome/Android offer PWA "Install app"
+// with ZERO skipWaiting(), ZERO clients.claim(), and ZERO forced mid-session reloads.
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
-    navigator.serviceWorker.getRegistrations()
-      .then((regs) => Promise.all(regs.map((r) => r.unregister())))
-      .catch(() => {});
     if ("caches" in window) {
       caches.keys()
-        .then((keys) => Promise.all(keys.filter((k) => k.startsWith("chatnova-shell-")).map((k) => caches.delete(k))))
+        .then((keys) => Promise.all(keys.filter((k) => /^chatnova-shell-v[1-4]$/.test(k)).map((k) => caches.delete(k))))
         .catch(() => {});
     }
+    navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => {});
   });
 }

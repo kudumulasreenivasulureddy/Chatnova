@@ -2204,7 +2204,7 @@ function HomeScreen({ T, dark, setDark, unreadAlerts = 0, presence, connState, m
 }
 
 /* ---------------- Profile ---------------- */
-function ProfileScreen({ T, dark, setDark, me, setMe, onBack, onLogout, onOpenDevices, onOpenBackup, onOpenPrivacyDashboard, onOpenAppLock, onOpenHiddenChats, onOpenPrivacyControls, onOpenBlocked }) {
+function ProfileScreen({ T, dark, setDark, me, setMe, onBack, onLogout, onOpenDevices, onOpenBackup, onOpenPrivacyDashboard, onOpenAppLock, onOpenHiddenChats, onOpenPrivacyControls, onOpenBlocked, installPrompt, onInstallApp, onNotify }) {
   const [name, setName] = useState(me?.name || "");
   const [status, setStatus] = useState(me?.status || "");
   const [username, setUsername] = useState(me?.username || "");
@@ -2380,6 +2380,38 @@ function ProfileScreen({ T, dark, setDark, me, setMe, onBack, onLogout, onOpenDe
           </div>
           <ChevronLeft size={15} color={T.textFaint} style={{ transform: "rotate(180deg)" }} />
         </button>
+
+        <p style={{ fontSize: 11, fontWeight: 700, color: T.textMuted, marginTop: 20, marginBottom: 6 }}>SHARE & INSTALL APP</p>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 6 }}>
+          <button
+            onClick={() => {
+              if (installPrompt && onInstallApp) onInstallApp();
+              else onNotify?.({ title: "Install on your phone", body: "Chrome: menu (⋮) → Install app. iPhone Safari: Share → Add to Home Screen.", tone: "info", durationMs: 6500 });
+            }}
+            style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, background: brandGradient, color: "#fff", borderRadius: 11, padding: "10px 8px", fontSize: 12.5, fontWeight: 700 }}
+          >
+            <Download size={15} /> {installPrompt ? "Install App" : "How to Install"}
+          </button>
+          <button
+            onClick={async () => {
+              const appUrl = window.location.hostname.endsWith("github.io")
+                ? "https://kudumulasreenivasulureddy.github.io/Chatnova/"
+                : (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"
+                    ? "https://kudumulasreenivasulureddy.github.io/Chatnova/"
+                    : window.location.origin);
+              const msg = `Join me on Chatnova — real-time messages, voice & video calls: ${appUrl}`;
+              try {
+                const res = await shareInvite({ title: "Chatnova", message: msg, link: appUrl });
+                if (res.method === "clipboard") onNotify?.({ title: "App link copied!", body: appUrl, tone: "success" });
+              } catch {
+                onNotify?.({ title: "Share link", body: appUrl, tone: "info" });
+              }
+            }}
+            style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, background: T.bg, border: `1px solid ${T.border}`, color: T.text, borderRadius: 11, padding: "10px 8px", fontSize: 12.5, fontWeight: 700 }}
+          >
+            <Forward size={15} /> Share App
+          </button>
+        </div>
 
         <p style={{ fontSize: 11, fontWeight: 700, color: T.textMuted, marginTop: 20, marginBottom: 4 }}>PRIVACY & SECURITY</p>
         <button onClick={onOpenPrivacyDashboard} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", padding: "12px 0", borderTop: `1px solid ${T.border}` }}>
@@ -6761,7 +6793,31 @@ export default function App() {
   const [dbEvents, setDbEvents] = useState([]);
   const [unreadAlerts, setUnreadAlerts] = useState(0);
   const [wakingServer, setWakingServer] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState(null);
   const [toasts, setToasts] = useState([]);
+
+  useEffect(() => {
+    const onPrompt = (e) => {
+      e.preventDefault();
+      setInstallPrompt(e);
+    };
+    const onInstalled = () => setInstallPrompt(null);
+    window.addEventListener("beforeinstallprompt", onPrompt);
+    window.addEventListener("appinstalled", onInstalled);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", onPrompt);
+      window.removeEventListener("appinstalled", onInstalled);
+    };
+  }, []);
+
+  const handleInstallApp = useCallback(async () => {
+    if (!installPrompt) return;
+    try {
+      await installPrompt.prompt();
+      await installPrompt.userChoice;
+    } catch {}
+    setInstallPrompt(null);
+  }, [installPrompt]);
   const activeChatRef = useRef(null);
   const screenRef = useRef("home");
 
@@ -7168,6 +7224,9 @@ export default function App() {
           onOpenHiddenChats={() => setScreen("hiddenChats")}
           onOpenPrivacyControls={() => setScreen("privacyControls")}
           onOpenBlocked={() => setScreen("blocked")}
+          installPrompt={installPrompt}
+          onInstallApp={handleInstallApp}
+          onNotify={pushToast}
         />
       )}
       {screen === "creategroup" && (
