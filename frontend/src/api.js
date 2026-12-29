@@ -107,6 +107,13 @@ async function request(path, opts = {}, isRetry = false) {
 
 export const api = {
   getSmsStatus: () => request("/auth/sms-status"),
+  getEmailOtpStatus: () => request("/auth/email-otp/status"),
+  sendEmailOtp: (email) => request("/auth/email-otp/send", { method: "POST", body: JSON.stringify({ email }) }),
+  verifyEmailOtp: ({ email, code, name, phone }) =>
+    request("/auth/email-otp/verify", {
+      method: "POST",
+      body: JSON.stringify({ email, code, name, phone, deviceId: getDeviceId(), deviceName: getDeviceName() }),
+    }),
   sendOtp: (phone) => request("/auth/send-otp", { method: "POST", body: JSON.stringify({ phone }) }),
   verifyOtp: (phone, code, name) =>
     request("/auth/verify-otp", {

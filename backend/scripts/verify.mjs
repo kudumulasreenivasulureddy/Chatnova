@@ -42,6 +42,16 @@ try {
   const smsStatus = await (await fetch(`${BASE}/api/auth/sms-status`)).json();
   assert(typeof smsStatus.configured === "boolean" && smsStatus.mode, `GET /api/auth/sms-status (${smsStatus.mode})`);
 
+  const emailOtpStatus = await (await fetch(`${BASE}/api/auth/email-otp/status`)).json();
+  assert(typeof emailOtpStatus.configured === "boolean", `GET /api/auth/email-otp/status (${emailOtpStatus.provider})`);
+
+  const emailOtpUnconf = await fetch(`${BASE}/api/auth/email-otp/send`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: "test@example.com" }),
+  });
+  assert(emailOtpUnconf.status === 503, "POST /api/auth/email-otp/send refuses fake OTP when unconfigured (503)");
+
   const fbEmpty = await fetch(`${BASE}/api/auth/firebase-exchange`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

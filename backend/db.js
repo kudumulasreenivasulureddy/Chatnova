@@ -27,6 +27,7 @@ const defaultData = {
   chats: [],
   messages: [],
   otps: {},
+  emailOtps: {},
   contacts: [],
   otpAttempts: {},
   sessions: [],

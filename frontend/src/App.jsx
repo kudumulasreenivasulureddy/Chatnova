@@ -845,9 +845,25 @@ function LoginScreen({ T, onLoggedIn }) {
   const [password, setPassword] = useState("");
   const [showPass, setShowPass] = useState(false);
   const [createAccount, setCreateAccount] = useState(false);
+  // Real 6-digit Email OTP (Brevo / Resend / webhook) — enabled automatically once configured on server
+  const [emailOtpConfigured, setEmailOtpConfigured] = useState(false);
+  const [emailMode, setEmailMode] = useState("password"); // "otp" | "password"
+  const [emailOtpStep, setEmailOtpStep] = useState("enter"); // "enter" | "verify"
+  const [emailOtpCode, setEmailOtpCode] = useState("");
   // Real WhatsApp-style QR Device Linking state
   const [qrState, setQrState] = useState(null); // { sessionId, secret, code, dataUrl, expiresAt }
   const [qrExpired, setQrExpired] = useState(false);
+
+  useEffect(() => {
+    api.getEmailOtpStatus()
+      .then((st) => {
+        if (st?.configured) {
+          setEmailOtpConfigured(true);
+          setEmailMode("otp");
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (activeAuthMode === "firebase") {
@@ -969,6 +985,28 @@ function LoginScreen({ T, onLoggedIn }) {
     } catch (e) { setError(e.message); }
     finally { setBusy(false); }
   };
+  const handleSendEmailOtp = async () => {
+    setError(""); setBusy(true);
+    try {
+      await api.sendEmailOtp(email.trim());
+      setEmailOtpStep("verify");
+      setResendSec(30);
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  };
+  const handleVerifyEmailOtp = async () => {
+    setError(""); setBusy(true);
+    try {
+      const data = await api.verifyEmailOtp({
+        email: email.trim(),
+        code: emailOtpCode.trim(),
+        name: fullName.trim() || undefined,
+        phone: emailPhone.trim() || undefined,
+      });
+      finishLogin(data);
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  };
   const handleEmailLogin = async () => {
     setError(""); setBusy(true);
     try {
@@ -1030,74 +1068,159 @@ function LoginScreen({ T, onLoggedIn }) {
 
         {tab === "email" && (
           <div>
-            {createAccount && (
-              <input
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                placeholder="Full name"
-                style={{ width: "100%", border: `1.5px solid ${T.border}`, borderRadius: 12, padding: "11px 13px", fontSize: 14, background: T.bg, color: T.text, marginBottom: 9 }}
-              />
-            )}
-            <input
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="Email address"
-              style={{ width: "100%", border: `1.5px solid ${T.border}`, borderRadius: 12, padding: "11px 13px", fontSize: 14, background: T.bg, color: T.text, marginBottom: 9 }}
-            />
-            {createAccount && (
-              <div style={{ display: "flex", alignItems: "center", gap: 8, border: `1.5px solid ${T.border}`, borderRadius: 12, padding: "10px 13px", background: T.bg, marginBottom: 9 }}>
-                <span style={{ fontWeight: 700, color: T.textMuted, fontSize: 13.5 }}>+91</span>
-                <input
-                  value={emailPhone}
-                  onChange={(e) => setEmailPhone(e.target.value.replace(/\D/g, "").slice(0, 10))}
-                  placeholder="Phone number (optional, lets friends find you)"
-                  style={{ border: "none", outline: "none", flex: 1, fontSize: 13.5, background: "transparent", color: T.text }}
-                />
+            {emailOtpConfigured && (
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginBottom: 10 }}>
+                {[
+                  { id: "otp", label: "Email OTP" },
+                  { id: "password", label: "Password" },
+                ].map((m) => (
+                  <button
+                    key={m.id}
+                    onClick={() => { setEmailMode(m.id); setEmailOtpStep("enter"); setError(""); }}
+                    style={{
+                      padding: "7px 8px", borderRadius: 9, fontSize: 12, fontWeight: 700,
+                      border: `1px solid ${emailMode === m.id ? green : T.border}`,
+                      background: emailMode === m.id ? "rgba(0,168,132,0.12)" : T.bg,
+                      color: emailMode === m.id ? green : T.textMuted,
+                    }}
+                  >
+                    {m.label}
+                  </button>
+                ))}
               </div>
             )}
-            <div style={{ display: "flex", alignItems: "center", border: `1.5px solid ${T.border}`, borderRadius: 12, background: T.bg, paddingRight: 8 }}>
-              <input
-                type={showPass ? "text" : "password"}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && email && password && (!createAccount || fullName) && handleEmailLogin()}
-                placeholder={createAccount ? "Create password (min 6 chars)" : "Password"}
-                style={{ border: "none", outline: "none", flex: 1, padding: "11px 13px", fontSize: 14, background: "transparent", color: T.text }}
-              />
-              <button
-                type="button"
-                onClick={() => setShowPass((v) => !v)}
-                title={showPass ? "Hide password" : "Show password"}
-                style={{ padding: 4, display: "flex", alignItems: "center", color: T.textMuted }}
-              >
-                {showPass ? <EyeOff size={16} /> : <Eye size={16} />}
-              </button>
-            </div>
-            {(() => {
-              const canSubmit = Boolean(email && password && (!createAccount || fullName.trim()));
-              return (
-                <button
-                  onClick={handleEmailLogin}
-                  disabled={busy || !canSubmit}
-                  style={{
-                    marginTop: 14, width: "100%", borderRadius: 13, padding: 13, fontWeight: 700, fontSize: 14.5,
-                    background: canSubmit ? brandGradient : T.bg,
-                    color: canSubmit ? "#fff" : T.textFaint,
-                    border: canSubmit ? "none" : `1px solid ${T.border}`,
-                    boxShadow: canSubmit ? "0 8px 20px rgba(0,168,132,0.25)" : "none",
-                    cursor: canSubmit ? "pointer" : "not-allowed",
-                  }}
-                >
-                  {busy ? "Please wait…" : createAccount ? "Create Account" : "Sign In"}
-                </button>
-              );
-            })()}
-            <div style={{ textAlign: "center", marginTop: 11 }}>
-              <button onClick={() => { setCreateAccount((v) => !v); setError(""); }} style={{ fontSize: 12.5, fontWeight: 600, color: green }}>
-                {createAccount ? "Already have an account? Sign in" : "New to Chatnova? Create an account"}
-              </button>
-            </div>
+
+            {emailOtpConfigured && emailMode === "otp" ? (
+              emailOtpStep === "enter" ? (
+                <>
+                  <input
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && email && handleSendEmailOtp()}
+                    placeholder="Email address"
+                    style={{ width: "100%", border: `1.5px solid ${T.border}`, borderRadius: 12, padding: "11px 13px", fontSize: 14, background: T.bg, color: T.text }}
+                  />
+                  <button
+                    onClick={handleSendEmailOtp}
+                    disabled={busy || !email}
+                    style={{
+                      marginTop: 12, width: "100%", borderRadius: 13, padding: 13, fontWeight: 700, fontSize: 14.5,
+                      background: email ? brandGradient : T.bg,
+                      color: email ? "#fff" : T.textFaint,
+                      border: email ? "none" : `1px solid ${T.border}`,
+                      boxShadow: email ? "0 8px 20px rgba(0,168,132,0.25)" : "none",
+                    }}
+                  >
+                    {busy ? "Sending code…" : "Send 6-Digit Email OTP"}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <p style={{ fontSize: 12.5, color: T.textMuted, margin: "0 0 8px" }}>
+                    Enter the 6-digit code sent to <strong>{email}</strong>.
+                  </p>
+                  <input
+                    value={emailOtpCode}
+                    onChange={(e) => setEmailOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                    onKeyDown={(e) => e.key === "Enter" && emailOtpCode.length === 6 && handleVerifyEmailOtp()}
+                    placeholder="••••••"
+                    style={{ width: "100%", textAlign: "center", fontSize: 24, fontWeight: 700, letterSpacing: 8, border: `1.5px solid ${T.border}`, borderRadius: 12, padding: 12, background: T.bg, color: T.text, marginBottom: 8 }}
+                  />
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+                    <button onClick={() => { setEmailOtpStep("enter"); setEmailOtpCode(""); setError(""); }} style={{ fontSize: 12, fontWeight: 600, color: T.textMuted }}>
+                      Change email
+                    </button>
+                    <button disabled={resendSec > 0 || busy} onClick={handleSendEmailOtp} style={{ fontSize: 12, fontWeight: 700, color: resendSec > 0 ? T.textFaint : green }}>
+                      {resendSec > 0 ? `Resend in ${resendSec}s` : "Resend OTP"}
+                    </button>
+                  </div>
+                  <button
+                    onClick={handleVerifyEmailOtp}
+                    disabled={busy || emailOtpCode.length !== 6}
+                    style={{
+                      width: "100%", borderRadius: 13, padding: 13, fontWeight: 700, fontSize: 14.5,
+                      background: emailOtpCode.length === 6 ? brandGradient : T.bg,
+                      color: emailOtpCode.length === 6 ? "#fff" : T.textFaint,
+                      border: emailOtpCode.length === 6 ? "none" : `1px solid ${T.border}`,
+                    }}
+                  >
+                    {busy ? "Verifying…" : "Verify & Sign In"}
+                  </button>
+                </>
+              )
+            ) : (
+              <>
+                {createAccount && (
+                  <input
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="Full name"
+                    style={{ width: "100%", border: `1.5px solid ${T.border}`, borderRadius: 12, padding: "11px 13px", fontSize: 14, background: T.bg, color: T.text, marginBottom: 9 }}
+                  />
+                )}
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="Email address"
+                  style={{ width: "100%", border: `1.5px solid ${T.border}`, borderRadius: 12, padding: "11px 13px", fontSize: 14, background: T.bg, color: T.text, marginBottom: 9 }}
+                />
+                {createAccount && (
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, border: `1.5px solid ${T.border}`, borderRadius: 12, padding: "10px 13px", background: T.bg, marginBottom: 9 }}>
+                    <span style={{ fontWeight: 700, color: T.textMuted, fontSize: 13.5 }}>+91</span>
+                    <input
+                      value={emailPhone}
+                      onChange={(e) => setEmailPhone(e.target.value.replace(/\D/g, "").slice(0, 10))}
+                      placeholder="Phone number (optional, lets friends find you)"
+                      style={{ border: "none", outline: "none", flex: 1, fontSize: 13.5, background: "transparent", color: T.text }}
+                    />
+                  </div>
+                )}
+                <div style={{ display: "flex", alignItems: "center", border: `1.5px solid ${T.border}`, borderRadius: 12, background: T.bg, paddingRight: 8 }}>
+                  <input
+                    type={showPass ? "text" : "password"}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && email && password && (!createAccount || fullName) && handleEmailLogin()}
+                    placeholder={createAccount ? "Create password (min 6 chars)" : "Password"}
+                    style={{ border: "none", outline: "none", flex: 1, padding: "11px 13px", fontSize: 14, background: "transparent", color: T.text }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPass((v) => !v)}
+                    title={showPass ? "Hide password" : "Show password"}
+                    style={{ padding: 4, display: "flex", alignItems: "center", color: T.textMuted }}
+                  >
+                    {showPass ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+                {(() => {
+                  const canSubmit = Boolean(email && password && (!createAccount || fullName.trim()));
+                  return (
+                    <button
+                      onClick={handleEmailLogin}
+                      disabled={busy || !canSubmit}
+                      style={{
+                        marginTop: 14, width: "100%", borderRadius: 13, padding: 13, fontWeight: 700, fontSize: 14.5,
+                        background: canSubmit ? brandGradient : T.bg,
+                        color: canSubmit ? "#fff" : T.textFaint,
+                        border: canSubmit ? "none" : `1px solid ${T.border}`,
+                        boxShadow: canSubmit ? "0 8px 20px rgba(0,168,132,0.25)" : "none",
+                        cursor: canSubmit ? "pointer" : "not-allowed",
+                      }}
+                    >
+                      {busy ? "Please wait…" : createAccount ? "Create Account" : "Sign In"}
+                    </button>
+                  );
+                })()}
+                <div style={{ textAlign: "center", marginTop: 11 }}>
+                  <button onClick={() => { setCreateAccount((v) => !v); setError(""); }} style={{ fontSize: 12.5, fontWeight: 600, color: green }}>
+                    {createAccount ? "Already have an account? Sign in" : "New to Chatnova? Create an account"}
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         )}
 
