@@ -88,6 +88,27 @@ router.delete("/me", async (req, res) => {
   res.json({ deleted: true });
 });
 
+// GET /api/users/find?q=<exact email | 10-digit phone | username | partial name>
+// Privacy-safe lookup: never returns bulk emails or password hashes.
+router.get("/find", async (req, res) => {
+  const raw = String(req.query.q || "").trim();
+  if (raw.length < 2) return res.json([]);
+  const lower = raw.toLowerCase().replace(/^@/, "");
+  const digits = raw.replace(/\D/g, "");
+  await db.read();
+  const matches = db.data.users.filter((u) => {
+    if (u.id === req.userId) return false;
+    if (u.email && u.email.toLowerCase() === lower) return true;
+    if (u.username && u.username.toLowerCase() === lower) return true;
+    if (digits.length >= 4 && u.phone && u.phone.includes(digits)) return true;
+    if (u.name && u.name.toLowerCase().includes(lower)) return true;
+    return false;
+  });
+  res.json(matches.slice(0, 20).map(({ id, name, username, phone, avatarColor, avatarUrl, status }) => ({
+    id, name, username, phoneHint: phone ? `•••• ${phone.slice(-4)}` : null, avatarColor, avatarUrl, status,
+  })));
+});
+
 // GET /api/users — list other users (for starting a chat / creating a group)
 router.get("/", async (req, res) => {
   await db.read();

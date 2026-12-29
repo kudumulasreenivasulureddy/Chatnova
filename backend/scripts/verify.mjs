@@ -145,6 +145,9 @@ try {
   })).json();
   assert(connected.status === "connected" && Boolean(connected.chat?.id), "connect-by-phone directly connects registered friend");
 
+  const foundUser = await (await fetch(`${BASE}/api/users/find?q=7777`, { headers: h })).json();
+  assert(Array.isArray(foundUser) && foundUser.some((u) => u.name === "Verify User"), "GET /api/users/find matches partial 4-digit phone number");
+
   const cid = chats[0].id;
   const orig = await (await fetch(`${BASE}/api/chats/${cid}/messages`, {
     method: "POST",

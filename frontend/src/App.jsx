@@ -1313,20 +1313,57 @@ function AppLockScreen({ T, onUnlock }) {
 }
 
 /* ---------------- Contacts (save name + phone; only matched ones show as chattable) ---------------- */
-function ContactsScreen({ T, onBack, onOpenChat }) {
+function ContactsScreen({ T, presence, onBack, onOpenChat, onNotify }) {
   const [data, setData] = useState({ onApp: [], notOnApp: [] });
+  const [directory, setDirectory] = useState([]);
+  const [matches, setMatches] = useState([]);
   const [loading, setLoading] = useState(true);
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
+  const [searchQ, setSearchQ] = useState("");
   const [error, setError] = useState("");
+  const [infoMsg, setInfoMsg] = useState("");
   const [busy, setBusy] = useState(false);
+  const [busyUserId, setBusyUserId] = useState(null);
   const [inviteData, setInviteData] = useState(null);
 
-  const refresh = () => api.listContacts().then(setData).finally(() => setLoading(false));
-  useEffect(() => { refresh(); }, []);
+  const refresh = useCallback(() => {
+    Promise.all([
+      api.listContacts().catch(() => ({ onApp: [], notOnApp: [] })),
+      api.listUsers().catch(() => []),
+    ]).then(([contacts, users]) => {
+      setData(contacts || { onApp: [], notOnApp: [] });
+      setDirectory(Array.isArray(users) ? users : []);
+    }).finally(() => setLoading(false));
+  }, []);
+
+  useEffect(() => {
+    refresh();
+    const sock = getSocket();
+    const onRefresh = () => refresh();
+    sock?.on("user:updated", onRefresh);
+    sock?.on("chat:new", onRefresh);
+    return () => {
+      sock?.off("user:updated", onRefresh);
+      sock?.off("chat:new", onRefresh);
+    };
+  }, [refresh]);
+
+  // Live partial matching (even 4+ digits or name/email/username) without refreshing/clearing inputs!
+  useEffect(() => {
+    const q = (searchQ.trim() || (phone.length >= 4 ? phone : "")).trim();
+    if (q.length < 2) { setMatches([]); return; }
+    let cancelled = false;
+    const t = setTimeout(() => {
+      api.findUsers(q)
+        .then((list) => { if (!cancelled) setMatches(Array.isArray(list) ? list : []); })
+        .catch(() => { if (!cancelled) setMatches([]); });
+    }, 200);
+    return () => { cancelled = true; clearTimeout(t); };
+  }, [searchQ, phone]);
 
   const inviteContact = async (p, n) => {
-    setError("");
+    setError(""); setInfoMsg("");
     try {
       const res = await api.connectByPhone(p, n, { inviteOrigin: window.location.origin });
       if (res.status === "connected" && res.chat) {
@@ -1337,18 +1374,35 @@ function ContactsScreen({ T, onBack, onOpenChat }) {
     } catch (e) { setError(e.message); }
   };
 
+  const startDirectWithUser = async (userId) => {
+    setError(""); setBusyUserId(userId);
+    try {
+      const chat = await api.startPersonalChat(userId);
+      onOpenChat(chat);
+    } catch (e) {
+      setError(e.message || "Could not start chat");
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
   const save = async () => {
-    setError("");
-    if (!name.trim()) { setError("Enter a name"); return; }
-    if (phone.length !== 10) { setError("Enter a valid 10-digit phone number"); return; }
+    setError(""); setInfoMsg("");
+    if (phone.length !== 10) {
+      setError(`Enter all 10 digits (${phone.length}/10 entered). Or search by name/email below!`);
+      return;
+    }
+    const cleanName = name.trim() || `Friend ${phone.slice(-4)}`;
     setBusy(true);
     try {
-      const res = await api.connectByPhone(phone, name.trim(), { inviteOrigin: window.location.origin });
+      const res = await api.connectByPhone(phone, cleanName, { inviteOrigin: window.location.origin });
       setName(""); setPhone("");
       await refresh();
       if (res.status === "connected" && res.chat) {
+        onNotify?.({ title: "Connected!", body: `Chat opened with ${res.user?.name || cleanName}.`, tone: "success" });
         onOpenChat(res.chat);
       } else if (res.status === "invite_required") {
+        setInfoMsg(`Saved ${res.savedName} (+91 ${res.phone}) — send them the invite link below to connect!`);
         setInviteData(res);
       }
     }
@@ -1363,6 +1417,8 @@ function ContactsScreen({ T, onBack, onOpenChat }) {
     catch (e) { setError(e.message); }
   };
 
+  const peopleToShow = matches.length > 0 || searchQ.trim().length >= 2 ? matches : directory;
+
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", borderBottom: `1px solid ${T.border}` }}>
@@ -1372,20 +1428,57 @@ function ContactsScreen({ T, onBack, onOpenChat }) {
 
       <div style={{ padding: 14, borderBottom: `1px solid ${T.border}` }}>
         {inviteData && (
-          <InviteOptionsCard T={T} invite={inviteData} onDone={() => setInviteData(null)} />
+          <InviteOptionsCard T={T} invite={inviteData} onNotify={onNotify} onDone={() => setInviteData(null)} />
         )}
-        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Friend's name"
-          style={{ width: "100%", border: `1px solid ${T.border}`, borderRadius: 12, padding: 10, fontSize: 14, background: T.bg, color: T.text, marginBottom: 8 }} />
-        <div style={{ display: "flex", alignItems: "center", gap: 8, border: `1px solid ${T.border}`, borderRadius: 12, padding: "10px 12px" }}>
-          <span style={{ fontWeight: 600, color: T.textMuted }}>+91</span>
-          <input value={phone} onChange={(e) => setPhone(e.target.value.replace(/\D/g, "").slice(0, 10))} placeholder="98765 43210"
+        <input
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="Friend's name (optional)"
+          autoComplete="off"
+          style={{ width: "100%", border: `1px solid ${T.border}`, borderRadius: 12, padding: 10, fontSize: 14, background: T.bg, color: T.text, marginBottom: 8 }}
+        />
+        <div style={{ display: "flex", alignItems: "center", gap: 8, border: `1px solid ${phone.length === 10 ? green : T.border}`, borderRadius: 12, padding: "10px 12px", background: T.bg }}>
+          <span style={{ fontWeight: 700, color: T.textMuted }}>+91</span>
+          <input
+            type="tel"
+            inputMode="numeric"
+            autoComplete="off"
+            value={phone}
+            onChange={(e) => { setPhone(e.target.value.replace(/\D/g, "").slice(0, 10)); setError(""); }}
+            placeholder="10-digit phone number"
             onKeyDown={(e) => e.key === "Enter" && save()}
-            style={{ border: "none", outline: "none", flex: 1, fontSize: 14, background: "transparent", color: T.text }} />
+            style={{ border: "none", outline: "none", flex: 1, fontSize: 14, background: "transparent", color: T.text }}
+          />
+          <span style={{ fontSize: 11, fontWeight: 700, color: phone.length === 10 ? green : T.textFaint }}>
+            {phone.length}/10
+          </span>
         </div>
-        {error && <p style={{ color: "#E0708A", fontSize: 12, marginTop: 8 }}>{error}</p>}
-        <button onClick={save} disabled={busy} style={{ marginTop: 10, width: "100%", background: brandGradient, color: "#fff", borderRadius: 12, padding: 11, fontWeight: 700, fontSize: 13 }}>
-          {busy ? "Checking…" : "Add & Connect / Invite"}
+        {error && <p style={{ color: "#EF4444", fontSize: 12, margin: "8px 0 0", fontWeight: 500 }}>{error}</p>}
+        {infoMsg && <p style={{ color: green, fontSize: 12, margin: "8px 0 0", fontWeight: 600 }}>{infoMsg}</p>}
+        <button
+          onClick={save}
+          disabled={busy || phone.length !== 10}
+          style={{
+            marginTop: 10, width: "100%", borderRadius: 12, padding: 11, fontWeight: 700, fontSize: 13,
+            background: phone.length === 10 ? brandGradient : T.bg,
+            color: phone.length === 10 ? "#fff" : T.textFaint,
+            border: phone.length === 10 ? "none" : `1px solid ${T.border}`,
+          }}
+        >
+          {busy ? "Checking…" : phone.length === 10 ? "Add & Connect / Invite" : `Enter 10 digits (${phone.length}/10)`}
         </button>
+
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10, border: `1px solid ${T.border}`, borderRadius: 10, padding: "7px 10px", background: T.bg }}>
+          <Search size={14} color={T.textMuted} />
+          <input
+            value={searchQ}
+            onChange={(e) => setSearchQ(e.target.value)}
+            autoComplete="off"
+            placeholder="Find friend by name, email, username, or 4+ digits…"
+            style={{ border: "none", outline: "none", flex: 1, fontSize: 12.5, background: "transparent", color: T.text }}
+          />
+          {searchQ && <button onClick={() => setSearchQ("")}><X size={13} color={T.textMuted} /></button>}
+        </div>
       </div>
 
       <div style={{ flex: 1, overflowY: "auto" }}>
@@ -1395,11 +1488,11 @@ function ContactsScreen({ T, onBack, onOpenChat }) {
           <>
             {data.onApp.length > 0 && (
               <>
-                <p style={{ margin: 0, padding: "10px 14px 4px", fontSize: 11, fontWeight: 700, color: T.textFaint, textTransform: "uppercase" }}>On Chatnova</p>
+                <p style={{ margin: 0, padding: "10px 14px 4px", fontSize: 11, fontWeight: 700, color: T.textFaint, textTransform: "uppercase" }}>Saved Contacts on Chatnova</p>
                 {data.onApp.map((c) => (
                   <div key={c.contactId} style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 14px" }}>
                     <button onClick={() => startChat(c.contactId)} style={{ display: "flex", alignItems: "center", gap: 10, flex: 1, textAlign: "left" }}>
-                      <Avatar name={c.name} size={38} color={c.avatarColor} avatarUrl={c.avatarUrl} />
+                      <Avatar name={c.name} size={38} online={presence?.has(c.userId)} color={c.avatarColor} avatarUrl={c.avatarUrl} />
                       <div>
                         <p style={{ margin: 0, fontSize: 13.5, fontWeight: 600, color: T.text }}>{c.savedName}</p>
                         <p style={{ margin: 0, fontSize: 11.5, color: T.textMuted }}>{c.status || "Tap to chat"}</p>
@@ -1410,6 +1503,7 @@ function ContactsScreen({ T, onBack, onOpenChat }) {
                 ))}
               </>
             )}
+
             {data.notOnApp.length > 0 && (
               <>
                 <p style={{ margin: 0, padding: "14px 14px 4px", fontSize: 11, fontWeight: 700, color: T.textFaint, textTransform: "uppercase" }}>Invite to Chatnova</p>
@@ -1428,8 +1522,37 @@ function ContactsScreen({ T, onBack, onOpenChat }) {
                 ))}
               </>
             )}
-            {data.onApp.length === 0 && data.notOnApp.length === 0 && (
-              <p style={{ textAlign: "center", marginTop: 40, color: T.textFaint, fontSize: 13 }}>No contacts saved yet</p>
+
+            {peopleToShow.length > 0 ? (
+              <>
+                <p style={{ margin: 0, padding: "14px 14px 4px", fontSize: 11, fontWeight: 700, color: T.textFaint, textTransform: "uppercase" }}>
+                  {matches.length > 0 || searchQ.trim().length >= 2 ? "Matching Friends" : "People on Chatnova"}
+                </p>
+                {peopleToShow.map((u) => (
+                  <div key={u.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 14px" }}>
+                    <Avatar name={u.name} size={38} online={presence?.has(u.id)} color={u.avatarColor} avatarUrl={u.avatarUrl} />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <p style={{ margin: 0, fontSize: 13.5, fontWeight: 600, color: T.text }}>{u.name}</p>
+                      <p style={{ margin: 0, fontSize: 11.5, color: T.textMuted }}>
+                        {u.username ? `@${u.username}` : (u.phoneHint || u.status || "Online on Chatnova")}
+                      </p>
+                    </div>
+                    <button
+                      disabled={busyUserId === u.id}
+                      onClick={() => startDirectWithUser(u.id)}
+                      style={{ background: brandGradient, color: "#fff", borderRadius: 9, padding: "6px 12px", fontSize: 11.5, fontWeight: 700 }}
+                    >
+                      {busyUserId === u.id ? "…" : "Chat"}
+                    </button>
+                  </div>
+                ))}
+              </>
+            ) : (
+              data.onApp.length === 0 && data.notOnApp.length === 0 && (
+                <p style={{ textAlign: "center", marginTop: 32, color: T.textFaint, fontSize: 13 }}>
+                  {searchQ.trim().length >= 2 ? "No matching friends found." : "No other users registered yet — invite a friend above!"}
+                </p>
+              )
             )}
           </>
         )}
@@ -6864,7 +6987,7 @@ export default function App() {
         <CommunitiesScreen T={T} onBack={() => setScreen("home")} onOpenCommunity={(id) => { setActiveCommunityId(id); setScreen("communityDetail"); }} />
       )}
       {screen === "contacts" && (
-        <ContactsScreen T={T} onBack={() => setScreen("home")} onOpenChat={(c) => { setActiveChat(c); setScreen("chat"); }} />
+        <ContactsScreen T={T} presence={presence} onNotify={pushToast} onBack={() => setScreen("home")} onOpenChat={(c) => { setActiveChat(c); setScreen("chat"); }} />
       )}
       {screen === "statusCompose" && (
         <StatusComposerScreen T={T} onBack={() => setScreen("home")} onPosted={() => setScreen("home")} />

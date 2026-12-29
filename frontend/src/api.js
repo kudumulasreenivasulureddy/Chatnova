@@ -210,6 +210,7 @@ export const api = {
   deleteAccount: () => request("/users/me", { method: "DELETE" }),
   checkUsername: (username) => request(`/users/username-available/${encodeURIComponent(username)}`),
   listUsers: () => request("/users"),
+  findUsers: (q) => request(`/users/find?q=${encodeURIComponent(q)}`),
   listContacts: () => request("/contacts"),
   postStatus: (kind, payload) => request("/statuses", { method: "POST", body: JSON.stringify({ kind, ...payload }) }),
   listStatuses: () => request("/statuses"),
