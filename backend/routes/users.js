@@ -11,6 +11,10 @@ const USERNAME_RE = /^[a-z0-9_]{3,20}$/;
 function sanitizeUser(u) {
   if (!u) return null;
   const { passwordHash, passwordSalt, ...safe } = u;
+  if (safe.appLock) {
+    const { pinHash, pinSalt, ...safeLock } = safe.appLock;
+    safe.appLock = safeLock;
+  }
   return safe;
 }
 

@@ -40,6 +40,10 @@ function makeDefaultUserFields() {
 function sanitizeUser(u) {
   if (!u) return null;
   const { passwordHash, passwordSalt, ...safe } = u;
+  if (safe.appLock) {
+    const { pinHash, pinSalt, ...safeLock } = safe.appLock;
+    safe.appLock = safeLock;
+  }
   return safe;
 }
 
@@ -242,7 +246,7 @@ router.post("/verify-otp", otpVerifyLimiter, async (req, res) => {
     io.to(`user:${user.id}`).emit("security:new-device-login", { deviceName: deviceName || "Unknown device", time: Date.now() });
   }
 
-  res.json({ accessToken, refreshToken, user, isNewDevice });
+  res.json({ accessToken, refreshToken, user: sanitizeUser(user), isNewDevice });
 });
 
 // POST /api/auth/firebase-exchange  { idToken, deviceId?, deviceName?, method? }
@@ -342,7 +346,7 @@ router.post("/firebase-exchange", otpVerifyLimiter, async (req, res) => {
     io.to(`user:${user.id}`).emit("security:new-device-login", { deviceName: deviceName || "Unknown device", time: Date.now() });
   }
 
-  res.json({ accessToken, refreshToken, user, isNewDevice, provider: "firebase" });
+  res.json({ accessToken, refreshToken, user: sanitizeUser(user), isNewDevice, provider: "firebase" });
 });
 
 // POST /api/auth/email/register  { name, email, password, phone?, deviceId?, deviceName? }

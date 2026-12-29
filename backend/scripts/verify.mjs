@@ -123,6 +123,8 @@ try {
 
   const chats = await (await fetch(`${BASE}/api/chats`, { headers: h })).json();
   assert(Array.isArray(chats) && chats.length > 0, "GET /api/chats returned chats");
+  const leaked = chats.some((c) => c.otherUser && ("passwordHash" in c.otherUser || "passwordSalt" in c.otherUser || "appLock" in c.otherUser));
+  assert(!leaked, "GET /api/chats strips sensitive fields from otherUser");
 
   const direct = await (await fetch(`${BASE}/api/chats/personal`, {
     method: "POST",

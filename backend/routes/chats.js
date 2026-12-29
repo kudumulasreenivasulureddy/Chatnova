@@ -19,6 +19,19 @@ function csvCell(val) {
   return `"${s.replace(/"/g, '""')}"`;
 }
 
+function publicUser(u) {
+  if (!u) return null;
+  return {
+    id: u.id,
+    name: u.name,
+    username: u.username || null,
+    avatarColor: u.avatarColor || "#00A884",
+    avatarUrl: u.avatarUrl || null,
+    status: u.status || "",
+    lastSeen: u.lastSeen || null,
+  };
+}
+
 function chatSummary(chat, userId) {
   const chatMessages = db.data.messages
     .filter((m) => m.chatId === chat.id)
@@ -42,7 +55,7 @@ function chatSummary(chat, userId) {
     return { id: chat.id, type: "group", name: chat.name, memberCount: chat.members.length, memberNames, lastMessage, unread, inviteCode: chat.inviteCode || null, ...base };
   }
   const otherId = chat.members.find((m) => m !== userId);
-  const otherUser = db.data.users.find((u) => u.id === otherId);
+  const otherUser = publicUser(db.data.users.find((u) => u.id === otherId));
   return { id: chat.id, type: "personal", otherUser, lastMessage, unread, ...base };
 }
 
@@ -250,7 +263,7 @@ router.get("/:id", async (req, res) => {
   await db.read();
   const chat = db.data.chats.find((c) => c.id === req.params.id);
   if (!chat || !chat.members.includes(req.userId)) return res.status(404).json({ error: "Chat not found" });
-  const members = chat.members.map((id) => db.data.users.find((u) => u.id === id)).filter(Boolean);
+  const members = chat.members.map((id) => publicUser(db.data.users.find((u) => u.id === id))).filter(Boolean);
   res.json({ ...chatSummary(chat, req.userId), members });
 });
 

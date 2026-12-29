@@ -36,7 +36,16 @@ router.get("/", async (req, res) => {
     if (c.type === "group") return { id: c.id, type: "group", name: c.name };
     const otherId = c.members.find((m) => m !== req.userId);
     const other = db.data.users.find((u) => u.id === otherId);
-    return { id: c.id, type: "personal", otherUser: other };
+    const safeOther = other ? {
+      id: other.id,
+      name: other.name,
+      username: other.username || null,
+      avatarColor: other.avatarColor || "#00A884",
+      avatarUrl: other.avatarUrl || null,
+      status: other.status || "",
+      lastSeen: other.lastSeen || null,
+    } : null;
+    return { id: c.id, type: "personal", otherUser: safeOther };
   });
   res.json(result);
 });
