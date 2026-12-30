@@ -52,7 +52,7 @@ function chatSummary(chat, userId) {
     const memberNames = chat.members
       .map((id) => db.data.users.find((u) => u.id === id)?.name)
       .filter(Boolean);
-    return { id: chat.id, type: "group", name: chat.name, memberCount: chat.members.length, memberNames, lastMessage, unread, inviteCode: chat.inviteCode || null, ...base };
+    return { id: chat.id, type: "group", name: chat.name, description: chat.description || "", adminIds: Array.isArray(chat.adminIds) && chat.adminIds.length ? chat.adminIds : [chat.members[0]], memberCount: chat.members.length, memberNames, lastMessage, unread, inviteCode: chat.inviteCode || null, ...base };
   }
   const otherId = chat.members.find((m) => m !== userId);
   const otherUser = publicUser(db.data.users.find((u) => u.id === otherId));
@@ -248,7 +248,7 @@ router.post("/group", async (req, res) => {
 
   const members = Array.from(new Set([req.userId, ...allowedMembers]));
   const group = {
-    id: uuid(), type: "group", name: name.trim(), members, createdAt: Date.now(),
+    id: uuid(), type: "group", name: name.trim(), description: "", adminIds: [req.userId], members, createdAt: Date.now(),
     hiddenBy: [], isSecret: !!isSecret, disappearing: { enabled: false, durationMs: null },
     inviteCode: uuid().slice(0, 8), pinnedMessageId: null, wallpaper: null,
   };
@@ -324,6 +324,14 @@ router.post("/:id/messages", async (req, res) => {
   }
 
   const { text, kind, fileUrl, scheduledFor, cipher, location, poll, liveDurationMs, clientTempId, replyTo } = req.body;
+
+  // Idempotency guard: prevent duplicate DB messages if a client retries with the same clientTempId.
+  if (clientTempId) {
+    const existing = db.data.messages.find(
+      (m) => m.chatId === chat.id && m.from === req.userId && m.clientTempId === clientTempId
+    );
+    if (existing) return res.json(existing);
+  }
   if (kind === "poll") {
     if (!poll?.question?.trim() || !Array.isArray(poll.options) || poll.options.filter((o) => o?.trim()).length < 2) {
       return res.status(400).json({ error: "A poll needs a question and at least 2 options" });
@@ -457,12 +465,10 @@ router.patch("/:chatId/messages/:msgId", async (req, res) => {
     if (star && !has) msg.starredBy.push(req.userId);
     if (!star && has) msg.starredBy = msg.starredBy.filter((id) => id !== req.userId);
   }
-  if (text !== undefined || reaction !== undefined) {
+  if (text !== undefined || reaction !== undefined || star !== undefined) {
     msg.updatedAt = Date.now();
     await db.write();
     emitToChatMembers(chat, "message:update", msg);
-  } else {
-    await db.write();
   }
   res.json(msg);
 });
@@ -655,6 +661,7 @@ router.post("/:chatId/messages/:msgId/vote", async (req, res) => {
   if (!msg?.poll) return res.status(404).json({ error: "Poll not found" });
 
   const { optionId } = req.body;
+  if (msg.poll.closed) return res.status(409).json({ error: "This poll is closed" });
   const target = msg.poll.options.find((o) => o.id === optionId);
   if (!target) return res.status(404).json({ error: "Option not found" });
 
@@ -666,6 +673,79 @@ router.post("/:chatId/messages/:msgId/vote", async (req, res) => {
   await db.write();
   emitToChatMembers(chat, "message:update", msg);
   res.json(msg);
+});
+
+// POST /api/chats/:chatId/messages/:msgId/close-poll — only the poll creator can close it
+router.post("/:chatId/messages/:msgId/close-poll", async (req, res) => {
+  await db.read();
+  const chat = db.data.chats.find((c) => c.id === req.params.chatId);
+  if (!chat || !chat.members.includes(req.userId)) return res.status(404).json({ error: "Chat not found" });
+  const msg = db.data.messages.find((m) => m.id === req.params.msgId && m.chatId === chat.id && m.kind === "poll");
+  if (!msg?.poll) return res.status(404).json({ error: "Poll not found" });
+  if (msg.from !== req.userId) return res.status(403).json({ error: "Only the poll creator can close this poll" });
+
+  msg.poll.closed = true;
+  msg.poll.closedAt = Date.now();
+  msg.updatedAt = Date.now();
+  await db.write();
+  emitToChatMembers(chat, "message:update", msg);
+  res.json(msg);
+});
+
+// PATCH /api/chats/:chatId — update group name / description (admin only)
+router.patch("/:chatId", async (req, res) => {
+  await db.read();
+  const chat = db.data.chats.find((c) => c.id === req.params.chatId);
+  if (!chat || chat.type !== "group" || !chat.members.includes(req.userId)) return res.status(404).json({ error: "Group not found" });
+  const admins = Array.isArray(chat.adminIds) && chat.adminIds.length ? chat.adminIds : [chat.members[0]];
+  if (!admins.includes(req.userId)) return res.status(403).json({ error: "Only group admins can edit group info" });
+
+  const { name, description } = req.body || {};
+  if (name !== undefined && String(name).trim()) chat.name = String(name).trim().slice(0, 80);
+  if (description !== undefined) chat.description = String(description).trim().slice(0, 300);
+  await db.write();
+
+  emitToChatMembers(chat, "chat:updated", { chatId: chat.id, name: chat.name, description: chat.description || "" });
+  res.json(chatSummary(chat, req.userId));
+});
+
+// POST /api/chats/:chatId/members  { userId } — add a member to a group (admin only)
+router.post("/:chatId/members", async (req, res) => {
+  await db.read();
+  const chat = db.data.chats.find((c) => c.id === req.params.chatId);
+  if (!chat || chat.type !== "group" || !chat.members.includes(req.userId)) return res.status(404).json({ error: "Group not found" });
+  const admins = Array.isArray(chat.adminIds) && chat.adminIds.length ? chat.adminIds : [chat.members[0]];
+  if (!admins.includes(req.userId)) return res.status(403).json({ error: "Only group admins can add members" });
+
+  const { userId } = req.body || {};
+  const target = db.data.users.find((u) => u.id === userId);
+  if (!target) return res.status(404).json({ error: "User not found" });
+  if (chat.members.includes(userId)) return res.json({ ok: true, alreadyMember: true });
+  chat.members.push(userId);
+  await db.write();
+
+  emitToChatMembers(chat, "group:memberJoined", { chatId: chat.id, userId });
+  emitToUser(userId, "chat:new", chatSummary(chat, userId));
+  res.json({ ok: true, memberCount: chat.members.length });
+});
+
+// DELETE /api/chats/:chatId/members/:userId — remove a member (admin) or leave (self)
+router.delete("/:chatId/members/:userId", async (req, res) => {
+  await db.read();
+  const chat = db.data.chats.find((c) => c.id === req.params.chatId);
+  if (!chat || chat.type !== "group" || !chat.members.includes(req.userId)) return res.status(404).json({ error: "Group not found" });
+  const targetId = req.params.userId;
+  const admins = Array.isArray(chat.adminIds) && chat.adminIds.length ? chat.adminIds : [chat.members[0]];
+  if (targetId !== req.userId && !admins.includes(req.userId)) {
+    return res.status(403).json({ error: "Only group admins can remove members" });
+  }
+  chat.members = chat.members.filter((id) => id !== targetId);
+  if (Array.isArray(chat.adminIds)) chat.adminIds = chat.adminIds.filter((id) => id !== targetId);
+  await db.write();
+
+  emitToChatMembers(chat, "group:memberJoined", { chatId: chat.id, removedUserId: targetId });
+  emitToUser(targetId, "chat:updated", { chatId: chat.id, removed: true });
+  res.json({ ok: true, memberCount: chat.members.length });
 });
 
 // PATCH /api/chats/:chatId/messages/:msgId/live-location  { lat, lng }

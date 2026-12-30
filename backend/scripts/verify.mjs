@@ -183,6 +183,72 @@ try {
   const csv = await (await fetch(`${BASE}/api/chats/${cid}/export?format=csv`, { headers: { Authorization: `Bearer ${login.accessToken}` } })).text();
   assert(csv.includes(`"'=1+1 verify"`), "CSV export formula-injection safe");
 
+  // Verify clientTempId idempotency (no duplicate messages on retry)
+  const idem1 = await (await fetch(`${BASE}/api/chats/${cid}/messages`, {
+    method: "POST", headers: h,
+    body: JSON.stringify({ text: "idempotent test", kind: "text", clientTempId: "idem-001" }),
+  })).json();
+  const idem2 = await (await fetch(`${BASE}/api/chats/${cid}/messages`, {
+    method: "POST", headers: h,
+    body: JSON.stringify({ text: "idempotent test", kind: "text", clientTempId: "idem-001" }),
+  })).json();
+  assert(idem1.id === idem2.id, "POST /messages prevents duplicate records with same clientTempId");
+
+  // Verify Poll create -> vote -> close -> reject vote on closed poll
+  const pollMsg = await (await fetch(`${BASE}/api/chats/${cid}/messages`, {
+    method: "POST", headers: h,
+    body: JSON.stringify({ kind: "poll", poll: { question: "Lunch?", options: ["Pizza", "Biryani"] } }),
+  })).json();
+  const voted = await (await fetch(`${BASE}/api/chats/${cid}/messages/${pollMsg.id}/vote`, {
+    method: "POST", headers: h,
+    body: JSON.stringify({ optionId: pollMsg.poll.options[1].id }),
+  })).json();
+  assert(voted.poll.options[1].votes.length === 1, "POST /vote recorded poll vote");
+  const closed = await (await fetch(`${BASE}/api/chats/${cid}/messages/${pollMsg.id}/close-poll`, {
+    method: "POST", headers: h,
+  })).json();
+  assert(closed.poll.closed === true, "POST /close-poll closed poll");
+  const voteClosed = await fetch(`${BASE}/api/chats/${cid}/messages/${pollMsg.id}/vote`, {
+    method: "POST", headers: h,
+    body: JSON.stringify({ optionId: pollMsg.poll.options[0].id }),
+  });
+  assert(voteClosed.status === 409, "Voting on closed poll rejected (409)");
+
+  // Verify Group management: create -> rename/description -> add member -> remove member
+  const newGrp = await (await fetch(`${BASE}/api/chats/group`, {
+    method: "POST", headers: h,
+    body: JSON.stringify({ name: "Ops Group", memberIds: ["u_meera"], isSecret: false }),
+  })).json();
+  const renamed = await (await fetch(`${BASE}/api/chats/${newGrp.id}`, {
+    method: "PATCH", headers: h,
+    body: JSON.stringify({ name: "Ops Team", description: "Release coordination" }),
+  })).json();
+  assert(renamed.name === "Ops Team" && renamed.description === "Release coordination", "PATCH /chats/:id updates group name & description");
+  const added = await (await fetch(`${BASE}/api/chats/${newGrp.id}/members`, {
+    method: "POST", headers: h,
+    body: JSON.stringify({ userId: "u_karthik" }),
+  })).json();
+  assert(added.ok === true && added.memberCount === 3, "POST /chats/:id/members added member");
+  const removed = await (await fetch(`${BASE}/api/chats/${newGrp.id}/members/u_karthik`, {
+    method: "DELETE", headers: h,
+  })).json();
+  assert(removed.ok === true && removed.memberCount === 2, "DELETE /chats/:id/members/:userId removed member");
+
+  // Verify real file upload (valid .txt allowed, dangerous .html rejected)
+  const fdOk = new FormData();
+  fdOk.append("file", new Blob(["hello chatnova"], { type: "text/plain" }), "note.txt");
+  const upOk = await fetch(`${BASE}/api/upload`, {
+    method: "POST", headers: { Authorization: `Bearer ${login.accessToken}` }, body: fdOk,
+  });
+  const upOkData = await upOk.json();
+  assert(upOk.status === 201 && upOkData.kind === "document" && upOkData.fileUrl.endsWith(".txt"), "POST /api/upload stores valid document");
+  const fdBad = new FormData();
+  fdBad.append("file", new Blob(["<script>alert(1)</script>"], { type: "text/html" }), "evil.html");
+  const upBad = await fetch(`${BASE}/api/upload`, {
+    method: "POST", headers: { Authorization: `Bearer ${login.accessToken}` }, body: fdBad,
+  });
+  assert(upBad.status === 400, "POST /api/upload blocks dangerous .html file (400)");
+
   console.log("\nAll Chatnova verification checks passed.");
 } finally {
   srv.kill("SIGTERM");

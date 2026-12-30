@@ -173,6 +173,10 @@ export const api = {
   stopLiveLocation: (chatId, msgId) => request(`/chats/${chatId}/messages/${msgId}/live-location/stop`, { method: "POST" }),
   sendPoll: (chatId, question, options) => request(`/chats/${chatId}/messages`, { method: "POST", body: JSON.stringify({ kind: "poll", poll: { question, options } }) }),
   votePoll: (chatId, msgId, optionId) => request(`/chats/${chatId}/messages/${msgId}/vote`, { method: "POST", body: JSON.stringify({ optionId }) }),
+  closePoll: (chatId, msgId) => request(`/chats/${chatId}/messages/${msgId}/close-poll`, { method: "POST" }),
+  updateGroup: (chatId, payload) => request(`/chats/${chatId}`, { method: "PATCH", body: JSON.stringify(payload) }),
+  addGroupMember: (chatId, userId) => request(`/chats/${chatId}/members`, { method: "POST", body: JSON.stringify({ userId }) }),
+  removeGroupMember: (chatId, userId) => request(`/chats/${chatId}/members/${userId}`, { method: "DELETE" }),
   sendSticker: (chatId, sticker) => request(`/chats/${chatId}/messages`, { method: "POST", body: JSON.stringify({ kind: "sticker", text: sticker }) }),
   markSeen: (chatId) => request(`/chats/${chatId}/seen`, { method: "POST" }),
   search: (q) => request(`/chats/meta/search?q=${encodeURIComponent(q)}`),
@@ -318,17 +322,36 @@ export const api = {
     return `${getBase()}/realtime/db/stream?${qs.toString()}`;
   },
 
-  async uploadFile(file, isRetry = false) {
-    const form = new FormData();
-    form.append("file", file);
-    const res = await fetch(`${getBase()}/upload`, { method: "POST", headers: { ...authHeaders() }, body: form });
-    const data = await res.json().catch(() => ({}));
-    if (res.status === 401 && data.code === "TOKEN_EXPIRED" && !isRetry) {
-      await refreshAccessToken();
-      return this.uploadFile(file, true);
-    }
-    if (!res.ok) throw new Error(data.error || "Upload failed");
-    return data;
+  uploadFile(file, opts = {}, isRetry = false) {
+    const onProgress = typeof opts === "function" ? opts : opts?.onProgress;
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      const form = new FormData();
+      form.append("file", file);
+      xhr.open("POST", `${getBase()}/upload`);
+      const token = localStorage.getItem("pc_access_token");
+      if (token) xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+      if (xhr.upload && typeof onProgress === "function") {
+        xhr.upload.onprogress = (e) => {
+          if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100));
+        };
+      }
+      xhr.onload = async () => {
+        let data = {};
+        try { data = JSON.parse(xhr.responseText || "{}"); } catch {}
+        if (xhr.status === 401 && data.code === "TOKEN_EXPIRED" && !isRetry) {
+          try {
+            await refreshAccessToken();
+            resolve(await this.uploadFile(file, opts, true));
+          } catch (err) { reject(err); }
+          return;
+        }
+        if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+        else reject(new Error(data.error || `Upload failed (${xhr.status})`));
+      };
+      xhr.onerror = () => reject(new Error("Network error during file upload"));
+      xhr.send(form);
+    });
   },
 
   logout: () => request("/auth/logout", { method: "POST", body: JSON.stringify({ deviceId: getDeviceId() }) }).catch(() => {}),

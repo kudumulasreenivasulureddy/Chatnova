@@ -60,6 +60,31 @@ const brandGradient = "linear-gradient(135deg, #00A884 0%, #008069 100%)";
 const violet = "#6C5CE7";
 const EMOJIS = ["😂", "❤️", "🔥", "👍", "🎉", "😍", "😮", "🙏", "🥳", "😴", "💯", "🤝", "😅", "🤔", "👏", "😢"];
 const STICKERS = ["🎉", "😂", "❤️", "👍", "🔥", "🥳", "😍", "🙌", "😎", "🤝", "🎂", "☕", "🌸", "🐶", "🐱", "⚽"];
+const EMOJI_CATEGORIES = {
+  Smileys: ["😀", "😃", "😄", "😁", "😅", "😂", "🤣", "😊", "😇", "🙂", "😉", "😍", "🥰", "😘", "😋", "😎", "🤩", "🥳", "🤔", "😮", "😢", "😭", "😡", "😴"],
+  Gestures: ["👍", "👎", "👏", "🙌", "🤝", "🙏", "✌️", "🤞", "👌", "👋", "💪", "🫡", "🫶", "☝️", "✋", "🤙"],
+  Hearts: ["❤️", "🧡", "💛", "💚", "💙", "💜", "🖤", "🤍", "💖", "💗", "💯", "🔥", "⭐", "✨", "💫", "⚡"],
+  Fun: ["🎉", "🎊", "🎂", "🎁", "☕", "🍕", "🚀", "🎯", "🏆", "🎵", "📸", "💡", "🌸", "🐶", "🐱", "⚽"],
+};
+const STICKER_CATEGORIES = {
+  Reactions: ["😂", "😍", "👍", "🔥", "😮", "🙏", "😎", "😭", "🤔", "💯", "👏", "🙌"],
+  Love: ["❤️", "💖", "🥰", "😘", "🫶", "💐", "🌹", "💕", "😍", "✨", "🤗", "💌"],
+  Party: ["🎉", "🥳", "🎊", "🎂", "🎁", "🍾", "🥂", "🎶", "💃", "🕺", "⭐", "🏆"],
+  Vibes: ["☕", "🍕", "🚀", "🌸", "🐶", "🐱", "⚽", "🎮", "🏖️", "🌙", "🌈", "😎"],
+};
+function getRecentEmojis() {
+  try {
+    const raw = JSON.parse(localStorage.getItem("cn_recent_emojis") || "[]");
+    return Array.isArray(raw) ? raw.slice(0, 16) : [];
+  } catch { return []; }
+}
+function saveRecentEmoji(e) {
+  try {
+    const next = [e, ...getRecentEmojis().filter((x) => x !== e)].slice(0, 16);
+    localStorage.setItem("cn_recent_emojis", JSON.stringify(next));
+    return next;
+  } catch { return [e]; }
+}
 
 // Row of status circles: "My status" first (tap to view mine, or to add if none yet),
 // then everyone else with an active (non-expired) status. A gradient ring means unviewed;
@@ -2930,7 +2955,7 @@ function MessageBubble({ T, m, mine, meId, senderName, onOpenImage, onReply, onC
     );
     if (m.kind === "video") return <video src={m.fileUrl} controls style={{ maxWidth: 260, maxHeight: 280, borderRadius: 10, display: "block" }} />;
     if (m.kind === "sticker") return <span style={{ fontSize: 46, lineHeight: 1, display: "block" }}>{m.text}</span>;
-    if (m.kind === "poll" && m.poll) return <PollCard T={T} chatId={m.chatId} msgId={m.id} poll={m.poll} meId={meId} />;
+    if (m.kind === "poll" && m.poll) return <PollCard T={T} chatId={m.chatId} msgId={m.id} poll={m.poll} meId={meId} canClose={mine && !m.poll.closed} />;
     if (m.kind === "voice") return <audio src={m.fileUrl} controls style={{ height: 34 }} />;
     if ((m.kind === "location" || m.kind === "live_location") && m.location) {
       const { lat, lng } = m.location;
@@ -3163,6 +3188,13 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
   const [chatSearchQuery, setChatSearchQuery] = useState("");
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [uploadingFile, setUploadingFile] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const [emojiCategory, setEmojiCategory] = useState("Recent");
+  const [emojiSearch, setEmojiSearch] = useState("");
+  const [recentEmojis, setRecentEmojis] = useState(() => getRecentEmojis());
+  const [stickerCategory, setStickerCategory] = useState("Reactions");
+  const [stickerSearch, setStickerSearch] = useState("");
   const [lightboxImage, setLightboxImage] = useState(null);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
@@ -3171,6 +3203,7 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
   const typingTimeout = useRef(null);
   const mediaRecorder = useRef(null);
   const audioChunks = useRef([]);
+  const recordTimerRef = useRef(null);
 
   useEffect(() => { theirPublicKeyRef.current = theirPublicKey; }, [theirPublicKey]);
 
@@ -3208,12 +3241,19 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
 
       const raw = await api.getMessages(chat.id);
       if (cancelled) return;
-      if (chat.isSecret) {
-        const key = theirPublicKeyRef.current || (await api.getSecretKeys(chat.id)).find((k) => k.userId !== me.id)?.publicKeyJwk;
-        const decrypted = await Promise.all(raw.map((m) => (m.cipher && key ? decryptFromChat(chat.id, m.cipher, key).then((dec) => ({ ...m, text: dec })) : m)));
-        if (!cancelled) setMessages(decrypted);
-      } else {
-        setMessages(raw);
+      const decoded = chat.isSecret
+        ? await (async () => {
+            const key = theirPublicKeyRef.current || (await api.getSecretKeys(chat.id)).find((k) => k.userId !== me.id)?.publicKeyJwk;
+            return Promise.all(raw.map((m) => (m.cipher && key ? decryptFromChat(chat.id, m.cipher, key).then((dec) => ({ ...m, text: dec })) : m)));
+          })()
+        : raw;
+      if (!cancelled) {
+        // Merge with any messages that arrived via WebSocket while getMessages() was in flight (zero flicker/loss).
+        setMessages((prev) => {
+          const base = prev.filter((m) => m.chatId === chat.id);
+          const merged = decoded.reduce((acc, m) => mergeMessage(acc, m), base);
+          return merged.sort((a, b) => (a.time || 0) - (b.time || 0));
+        });
       }
       lastSyncRef.current = Date.now();
     }
@@ -3256,7 +3296,17 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
     const onTypingStart = ({ userId, chatId }) => { if (chatId === chat.id && userId !== me.id) setTypingUsers((s) => new Set(s).add(userId)); };
     const onTypingStop = ({ userId, chatId }) => { if (chatId === chat.id) setTypingUsers((s) => { const n = new Set(s); n.delete(userId); return n; }); };
     const onPin = ({ chatId, pinnedMessageId: pid }) => { if (chatId === chat.id) setPinnedMessageId(pid); };
-    const onChatUpdated = ({ chatId, wallpaper: wp }) => { if (chatId === chat.id && wp !== undefined) setWallpaperState(wp); };
+    const onChatUpdated = ({ chatId, wallpaper: wp, name: nextName, description: nextDesc, removed }) => {
+      if (chatId !== chat.id) return;
+      if (wp !== undefined) setWallpaperState(wp);
+      if (nextName !== undefined || nextDesc !== undefined) {
+        setDetail((prev) => (prev ? { ...prev, ...(nextName !== undefined ? { name: nextName } : {}), ...(nextDesc !== undefined ? { description: nextDesc } : {}) } : prev));
+      }
+      if (removed) {
+        onNotify?.({ title: "Removed from group", body: "You are no longer a member of this group.", tone: "warn" });
+        onBack?.();
+      }
+    };
     const onMemberJoined = ({ chatId }) => { if (chatId === chat.id) api.getChat(chat.id).then(setDetail).catch(() => {}); };
     const onReconnect = () => {
       socket?.emit("chat:join", chat.id);
@@ -3396,23 +3446,39 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
 
   const scheduleText = async () => {
     if (!text.trim() || !scheduleAt) return;
-    const sendAt = new Date(scheduleAt).getTime();
-    await api.scheduleMessage(chat.id, { text: text.trim(), sendAt });
-    setText(""); setScheduleAt(""); setScheduleOpen(false);
-    refreshScheduled();
+    try {
+      const sendAt = new Date(scheduleAt).getTime();
+      await api.scheduleMessage(chat.id, { text: text.trim(), sendAt });
+      setText(""); setScheduleAt(""); setScheduleOpen(false);
+      refreshScheduled();
+      onNotify?.({ title: "Scheduled", body: "Message scheduled successfully.", tone: "success", durationMs: 2500 });
+    } catch (e) {
+      onNotify?.({ title: "Schedule failed", body: e.message || "Could not schedule message", tone: "error" });
+    }
   };
-  const cancelScheduled = async (id) => { await api.cancelScheduled(id); refreshScheduled(); };
+  const cancelScheduled = async (id) => {
+    try { await api.cancelScheduled(id); refreshScheduled(); }
+    catch (e) { onNotify?.({ title: "Cancel failed", body: e.message || "Could not cancel", tone: "error" }); }
+  };
 
   const uploadAndSendFile = async (file) => {
     if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      onNotify?.({ title: "File too large", body: "Maximum file size is 10 MB.", tone: "error" });
+      return;
+    }
     setUploadingFile(true);
+    setUploadProgress(0);
     try {
-      const { fileUrl, kind, originalName } = await api.uploadFile(file);
+      const { fileUrl, kind, originalName } = await api.uploadFile(file, {
+        onProgress: (pct) => setUploadProgress(pct),
+      });
       await send({ text: originalName, kind, fileUrl });
     } catch (err) {
       onNotify?.({ title: "Upload failed", body: err.message || "File could not be uploaded", tone: "error" });
     } finally {
       setUploadingFile(false);
+      setUploadProgress(0);
     }
   };
 
@@ -3455,22 +3521,50 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
     : messages;
 
   const startRecording = async () => {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const mr = new MediaRecorder(stream);
-    audioChunks.current = [];
-    mr.ondataavailable = (e) => audioChunks.current.push(e.data);
-    mr.onstop = async () => {
-      const blob = new Blob(audioChunks.current, { type: "audio/webm" });
-      const file = new File([blob], `voice-${Date.now()}.webm`, { type: "audio/webm" });
-      const { fileUrl, kind } = await api.uploadFile(file);
-      send({ text: "Voice message", kind, fileUrl });
-      stream.getTracks().forEach((t) => t.stop());
-    };
-    mediaRecorder.current = mr;
-    mr.start();
-    setRecording(true);
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      onNotify?.({ title: "Voice unavailable", body: "Microphone recording isn't supported on this browser/connection.", tone: "error" });
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mr = new MediaRecorder(stream);
+      audioChunks.current = [];
+      mr.ondataavailable = (e) => { if (e.data?.size) audioChunks.current.push(e.data); };
+      mr.onstop = async () => {
+        clearInterval(recordTimerRef.current);
+        setRecordSeconds(0);
+        stream.getTracks().forEach((t) => t.stop());
+        try {
+          const blob = new Blob(audioChunks.current, { type: "audio/webm" });
+          if (!blob.size) return;
+          const file = new File([blob], `voice-${Date.now()}.webm`, { type: "audio/webm" });
+          setUploadingFile(true);
+          setUploadProgress(0);
+          const { fileUrl, kind } = await api.uploadFile(file, { onProgress: (pct) => setUploadProgress(pct) });
+          await send({ text: "Voice message", kind, fileUrl });
+        } catch (err) {
+          onNotify?.({ title: "Voice send failed", body: err.message || "Could not upload voice note.", tone: "error" });
+        } finally {
+          setUploadingFile(false);
+          setUploadProgress(0);
+        }
+      };
+      mediaRecorder.current = mr;
+      mr.start();
+      setRecordSeconds(0);
+      clearInterval(recordTimerRef.current);
+      recordTimerRef.current = setInterval(() => setRecordSeconds((s) => s + 1), 1000);
+      setRecording(true);
+    } catch (e) {
+      onNotify?.({ title: "Microphone blocked", body: e.message || "Allow microphone permission to record voice messages.", tone: "error" });
+    }
   };
-  const stopRecording = () => { mediaRecorder.current?.stop(); setRecording(false); };
+  const stopRecording = () => {
+    clearInterval(recordTimerRef.current);
+    mediaRecorder.current?.stop();
+    setRecording(false);
+  };
+  useEffect(() => () => clearInterval(recordTimerRef.current), []);
 
   const editMsg = async (id, newText) => {
     try {
@@ -3509,32 +3603,56 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
     } catch (e) { onNotify?.({ title: "Unpin failed", body: e.message, tone: "error" }); }
   };
   const doForward = async (toChatIds) => {
-    if (forwardingId) await api.forwardMessage(chat.id, forwardingId, toChatIds);
+    if (forwardingId) {
+      try {
+        await api.forwardMessage(chat.id, forwardingId, toChatIds);
+        onNotify?.({ title: "Forwarded", body: `Sent to ${toChatIds.length} chat${toChatIds.length > 1 ? "s" : ""}.`, tone: "success", durationMs: 2000 });
+      } catch (e) {
+        onNotify?.({ title: "Forward failed", body: e.message || "Could not forward message.", tone: "error" });
+      }
+    }
     setForwardingId(null);
   };
   const shareLocation = () => {
-    if (!navigator.geolocation) return;
+    if (!navigator.geolocation) {
+      onNotify?.({ title: "Location unavailable", body: "This browser doesn't support location sharing.", tone: "error" });
+      return;
+    }
     navigator.geolocation.getCurrentPosition(async (pos) => {
-      const msg = await api.sendLocation(chat.id, pos.coords.latitude, pos.coords.longitude);
-      setMessages((p) => (p.some((m) => m.id === msg.id) ? p : [...p, msg]));
-    }, () => {});
+      try {
+        const msg = await api.sendLocation(chat.id, pos.coords.latitude, pos.coords.longitude);
+        setMessages((p) => (p.some((m) => m.id === msg.id) ? p : [...p, msg]));
+      } catch (e) {
+        onNotify?.({ title: "Location failed", body: e.message || "Could not send location.", tone: "error" });
+      }
+    }, (err) => {
+      onNotify?.({ title: "Location permission denied", body: err.message || "Allow location access in your browser settings.", tone: "error" });
+    }, { enableHighAccuracy: true, timeout: 10000 });
   };
   const liveWatchRef = useRef(null);
   const shareLiveLocation = (durationMs) => {
-    if (!navigator.geolocation) return;
+    if (!navigator.geolocation) {
+      onNotify?.({ title: "Location unavailable", body: "This browser doesn't support live location.", tone: "error" });
+      return;
+    }
     navigator.geolocation.getCurrentPosition(async (pos) => {
-      const msg = await api.shareLiveLocation(chat.id, pos.coords.latitude, pos.coords.longitude, durationMs);
-      setMessages((p) => (p.some((m) => m.id === msg.id) ? p : [...p, msg]));
-      setLocationPickerOpen(false);
-      // Push a fresh position roughly every 10s until the sharer stops or it expires.
-      const watchId = navigator.geolocation.watchPosition(async (p2) => {
-        try { await api.updateLiveLocation(chat.id, msg.id, p2.coords.latitude, p2.coords.longitude); } catch { /* likely expired server-side; the interval below will clean up */ }
-      }, () => {}, { enableHighAccuracy: true });
-      const intervalId = setInterval(() => {
-        if (Date.now() > msg.liveUntil) { navigator.geolocation.clearWatch(watchId); clearInterval(intervalId); }
-      }, 10000);
-      liveWatchRef.current = { watchId, intervalId, msgId: msg.id };
-    }, () => {});
+      try {
+        const msg = await api.shareLiveLocation(chat.id, pos.coords.latitude, pos.coords.longitude, durationMs);
+        setMessages((p) => (p.some((m) => m.id === msg.id) ? p : [...p, msg]));
+        setLocationPickerOpen(false);
+        const watchId = navigator.geolocation.watchPosition(async (p2) => {
+          try { await api.updateLiveLocation(chat.id, msg.id, p2.coords.latitude, p2.coords.longitude); } catch {}
+        }, () => {}, { enableHighAccuracy: true });
+        const intervalId = setInterval(() => {
+          if (Date.now() > msg.liveUntil) { navigator.geolocation.clearWatch(watchId); clearInterval(intervalId); }
+        }, 10000);
+        liveWatchRef.current = { watchId, intervalId, msgId: msg.id };
+      } catch (e) {
+        onNotify?.({ title: "Live location failed", body: e.message || "Could not start live location.", tone: "error" });
+      }
+    }, (err) => {
+      onNotify?.({ title: "Location permission denied", body: err.message || "Allow location access in your browser settings.", tone: "error" });
+    }, { enableHighAccuracy: true, timeout: 10000 });
   };
   const stopLive = async (msgId) => {
     if (liveWatchRef.current?.msgId === msgId) {
@@ -3542,18 +3660,26 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
       clearInterval(liveWatchRef.current.intervalId);
       liveWatchRef.current = null;
     }
-    await api.stopLiveLocation(chat.id, msgId);
-    setMessages((p) => p.map((m) => (m.id === msgId ? { ...m, liveUntil: Date.now() - 1 } : m)));
+    try {
+      await api.stopLiveLocation(chat.id, msgId);
+      setMessages((p) => p.map((m) => (m.id === msgId ? { ...m, liveUntil: Date.now() - 1 } : m)));
+    } catch (e) {
+      onNotify?.({ title: "Stop live failed", body: e.message || "Could not stop location sharing.", tone: "error" });
+    }
   };
   useEffect(() => () => {
     if (liveWatchRef.current) { navigator.geolocation.clearWatch(liveWatchRef.current.watchId); clearInterval(liveWatchRef.current.intervalId); }
   }, []);
   const changeWallpaper = async (color) => {
-    await api.setWallpaper(chat.id, color);
-    setWallpaperState(color);
+    try {
+      await api.setWallpaper(chat.id, color);
+      setWallpaperState(color);
+    } catch (e) {
+      onNotify?.({ title: "Wallpaper failed", body: e.message || "Could not update wallpaper.", tone: "error" });
+    }
   };
 
-  const title = chat.type === "group" ? chat.name : chat.otherUser?.name;
+  const title = chat.type === "group" ? (detail?.name || chat.name) : chat.otherUser?.name;
   const online = chat.type === "personal" && presence.has(chat.otherUser?.id);
   const groupOnlineCount = chat.type === "group" && detail?.members
     ? detail.members.filter((m) => m.id === me.id || presence.has(m.id)).length
@@ -3663,7 +3789,15 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
       )}
 
       {invitePanelOpen && chat.type === "group" && (
-        <GroupInvitePanel T={T} chat={chat} onClose={() => setInvitePanelOpen(false)} />
+        <GroupInvitePanel
+          T={T}
+          chat={chat}
+          detail={detail}
+          me={me}
+          onNotify={onNotify}
+          onUpdated={() => api.getChat(chat.id).then(setDetail).catch(() => {})}
+          onClose={() => setInvitePanelOpen(false)}
+        />
       )}
 
       {wallpaperPickerOpen && (
@@ -3783,21 +3917,91 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
         </div>
       )}
 
-      {emojiOpen && (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(8, 1fr)", gap: 6, padding: 10, borderTop: `1px solid ${T.border}` }}>
-          {EMOJIS.map((e) => (
-            <button key={e} onClick={() => { setText((t) => t + e); setEmojiOpen(false); }} style={{ fontSize: 20 }}>{e}</button>
-          ))}
-        </div>
-      )}
+      {emojiOpen && (() => {
+        const tabs = ["Recent", ...Object.keys(EMOJI_CATEGORIES)];
+        const baseList = emojiCategory === "Recent"
+          ? (recentEmojis.length ? recentEmojis : EMOJIS)
+          : (EMOJI_CATEGORIES[emojiCategory] || EMOJIS);
+        const shown = emojiSearch.trim()
+          ? Object.values(EMOJI_CATEGORIES).flat().filter((e) => e.includes(emojiSearch.trim()))
+          : baseList;
+        return (
+          <div style={{ padding: "8px 10px 10px", borderTop: `1px solid ${T.border}`, background: T.card }}>
+            <div style={{ display: "flex", gap: 4, marginBottom: 8, overflowX: "auto" }}>
+              {tabs.map((cat) => (
+                <button
+                  key={cat}
+                  onClick={() => { setEmojiCategory(cat); setEmojiSearch(""); }}
+                  style={{
+                    fontSize: 11, fontWeight: 700, padding: "4px 9px", borderRadius: 999, whiteSpace: "nowrap",
+                    background: emojiCategory === cat ? "rgba(0,168,132,0.16)" : T.bg,
+                    color: emojiCategory === cat ? green : T.textMuted,
+                  }}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(8, 1fr)", gap: 6, maxHeight: 150, overflowY: "auto" }}>
+              {(shown.length ? shown : EMOJIS).map((e) => (
+                <button
+                  key={`${emojiCategory}-${e}`}
+                  onClick={() => {
+                    setText((t) => t + e);
+                    setRecentEmojis(saveRecentEmoji(e));
+                  }}
+                  style={{ fontSize: 20, padding: 3, borderRadius: 8 }}
+                >
+                  {e}
+                </button>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
 
-      {stickerOpen && (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(8, 1fr)", gap: 6, padding: 10, borderTop: `1px solid ${T.border}` }}>
-          {STICKERS.map((s) => (
-            <button key={s} onClick={async () => { const msg = await api.sendSticker(chat.id, s); setMessages((p) => (p.some((m) => m.id === msg.id) ? p : [...p, msg])); setStickerOpen(false); }} style={{ fontSize: 26 }}>{s}</button>
-          ))}
-        </div>
-      )}
+      {stickerOpen && (() => {
+        const tabs = Object.keys(STICKER_CATEGORIES);
+        const shown = STICKER_CATEGORIES[stickerCategory] || STICKERS;
+        return (
+          <div style={{ padding: "8px 10px 10px", borderTop: `1px solid ${T.border}`, background: T.card }}>
+            <div style={{ display: "flex", gap: 4, marginBottom: 8, overflowX: "auto" }}>
+              {tabs.map((cat) => (
+                <button
+                  key={cat}
+                  onClick={() => setStickerCategory(cat)}
+                  style={{
+                    fontSize: 11, fontWeight: 700, padding: "4px 9px", borderRadius: 999, whiteSpace: "nowrap",
+                    background: stickerCategory === cat ? "rgba(0,168,132,0.16)" : T.bg,
+                    color: stickerCategory === cat ? green : T.textMuted,
+                  }}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(6, 1fr)", gap: 6, maxHeight: 150, overflowY: "auto" }}>
+              {shown.map((s) => (
+                <button
+                  key={`${stickerCategory}-${s}`}
+                  onClick={async () => {
+                    try {
+                      const msg = await api.sendSticker(chat.id, s);
+                      setMessages((p) => (p.some((m) => m.id === msg.id) ? p : [...p, msg]));
+                      setStickerOpen(false);
+                    } catch (e) {
+                      onNotify?.({ title: "Sticker failed", body: e.message || "Could not send sticker.", tone: "error" });
+                    }
+                  }}
+                  style={{ fontSize: 28, padding: 4, borderRadius: 10, background: T.bg }}
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
 
       {pollOpen && (
         <PollComposer T={T} onCancel={() => setPollOpen(false)} onSend={async (question, options) => {
@@ -3856,6 +4060,24 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
             </button>
           </div>
         </>
+      )}
+
+      {uploadingFile && (
+        <div style={{ padding: "5px 14px", background: T.card, borderTop: `1px solid ${T.border}`, display: "flex", alignItems: "center", gap: 8 }}>
+          <Loader2 size={13} color={green} className="cn-live-dot" />
+          <div style={{ flex: 1, height: 5, borderRadius: 999, background: T.bg, overflow: "hidden" }}>
+            <div style={{ width: `${uploadProgress}%`, height: "100%", background: green, transition: "width .15s" }} />
+          </div>
+          <span style={{ fontSize: 11, fontWeight: 700, color: T.textMuted }}>{uploadProgress}%</span>
+        </div>
+      )}
+      {recording && (
+        <div style={{ padding: "5px 14px", background: "rgba(239,68,68,0.1)", borderTop: `1px solid ${T.border}`, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+          <span style={{ fontSize: 12, fontWeight: 700, color: "#EF4444" }}>
+            ● Recording voice… {Math.floor(recordSeconds / 60)}:{String(recordSeconds % 60).padStart(2, "0")}
+          </span>
+          <button onClick={stopRecording} style={{ fontSize: 11.5, fontWeight: 700, color: "#EF4444" }}>Stop & Send</button>
+        </div>
       )}
 
       <div className="cn-composer" style={{ display: "flex", alignItems: "center", gap: 6, padding: "10px 12px", borderTop: `1px solid ${T.border}`, background: T.card, position: "relative" }}>
@@ -3931,39 +4153,130 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
 }
 
 // Shows a group's invite code with copy + regenerate (regenerating invalidates the old link).
-function GroupInvitePanel({ T, chat, onClose }) {
+function GroupInvitePanel({ T, chat, detail, me, onNotify, onUpdated, onClose }) {
   const [code, setCode] = useState(chat.inviteCode || "");
   const [copied, setCopied] = useState(false);
+  const [gName, setGName] = useState(detail?.name || chat.name || "");
+  const [gDesc, setGDesc] = useState(detail?.description || chat.description || "");
+  const [allUsers, setAllUsers] = useState([]);
+  const [busy, setBusy] = useState(false);
 
-  const inviteText = `Join "${chat.name}" on Chatnova! Open the app and use invite code: ${code}`;
+  const members = detail?.members || [];
+  const adminIds = detail?.adminIds || chat.adminIds || [];
+  const isAdmin = adminIds.includes(me?.id);
+  const memberIds = new Set(members.map((m) => m.id));
+  const candidates = allUsers.filter((u) => !memberIds.has(u.id));
+
+  useEffect(() => {
+    setGName(detail?.name || chat.name || "");
+    setGDesc(detail?.description || chat.description || "");
+  }, [detail?.name, detail?.description, chat.name, chat.description]);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    api.listUsers().then((list) => setAllUsers(Array.isArray(list) ? list : [])).catch(() => {});
+  }, [isAdmin]);
+
+  const inviteText = `Join "${detail?.name || chat.name}" on Chatnova! Open the app and use invite code: ${code}`;
 
   const copy = async () => {
     try { await navigator.clipboard.writeText(inviteText); setCopied(true); setTimeout(() => setCopied(false), 1500); }
-    catch { /* clipboard may be unavailable — copy button just won't confirm */ }
+    catch { onNotify?.({ title: "Copy failed", body: "Please copy the code manually.", tone: "error" }); }
   };
 
   const regenerate = async () => {
-    const { inviteCode } = await api.regenerateInvite(chat.id);
-    setCode(inviteCode);
+    try {
+      const { inviteCode } = await api.regenerateInvite(chat.id);
+      setCode(inviteCode);
+      onNotify?.({ title: "New invite code", body: "Previous invite code invalidated.", tone: "success", durationMs: 2200 });
+    } catch (e) { onNotify?.({ title: "Failed", body: e.message, tone: "error" }); }
+  };
+
+  const saveGroupInfo = async () => {
+    setBusy(true);
+    try {
+      await api.updateGroup(chat.id, { name: gName.trim(), description: gDesc.trim() });
+      onUpdated?.();
+      onNotify?.({ title: "Group updated", body: "Saved group name & description.", tone: "success", durationMs: 2200 });
+    } catch (e) { onNotify?.({ title: "Update failed", body: e.message, tone: "error" }); }
+    finally { setBusy(false); }
+  };
+
+  const addMember = async (userId) => {
+    try {
+      await api.addGroupMember(chat.id, userId);
+      onUpdated?.();
+      onNotify?.({ title: "Member added", body: "Added to group.", tone: "success", durationMs: 2000 });
+    } catch (e) { onNotify?.({ title: "Could not add", body: e.message, tone: "error" }); }
+  };
+
+  const removeMember = async (userId) => {
+    try {
+      await api.removeGroupMember(chat.id, userId);
+      onUpdated?.();
+    } catch (e) { onNotify?.({ title: "Could not remove", body: e.message, tone: "error" }); }
   };
 
   return (
-    <div style={{ padding: "12px 16px", borderBottom: `1px solid ${T.border}`, background: T.card }}>
+    <div style={{ padding: "12px 16px", borderBottom: `1px solid ${T.border}`, background: T.card, maxHeight: 300, overflowY: "auto" }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
-        <p style={{ margin: 0, fontSize: 12, fontWeight: 700, color: T.text }}>Invite people to this group</p>
+        <p style={{ margin: 0, fontSize: 12.5, fontWeight: 700, color: T.text }}>Group info & invite</p>
         <button onClick={onClose}><X size={16} color={T.textMuted} /></button>
       </div>
-      <div style={{ background: T.bg, borderRadius: 10, padding: "10px 12px", fontSize: 12.5, color: T.text, marginBottom: 8, wordBreak: "break-all" }}>
+
+      {isAdmin && (
+        <div style={{ marginBottom: 10, display: "flex", flexDirection: "column", gap: 6 }}>
+          <input value={gName} onChange={(e) => setGName(e.target.value)} placeholder="Group name"
+            style={{ width: "100%", border: `1px solid ${T.border}`, borderRadius: 9, padding: "7px 10px", fontSize: 12.5, background: T.bg, color: T.text }} />
+          <input value={gDesc} onChange={(e) => setGDesc(e.target.value)} placeholder="Group description (optional)"
+            style={{ width: "100%", border: `1px solid ${T.border}`, borderRadius: 9, padding: "7px 10px", fontSize: 12, background: T.bg, color: T.text }} />
+          <button onClick={saveGroupInfo} disabled={busy || !gName.trim()} style={{ alignSelf: "flex-end", background: brandGradient, color: "#fff", borderRadius: 8, padding: "6px 12px", fontSize: 11.5, fontWeight: 700 }}>
+            {busy ? "Saving…" : "Save group info"}
+          </button>
+        </div>
+      )}
+
+      <div style={{ background: T.bg, borderRadius: 10, padding: "8px 11px", fontSize: 12, color: T.text, marginBottom: 8, wordBreak: "break-all" }}>
         Invite code: <strong>{code}</strong>
       </div>
-      <div style={{ display: "flex", gap: 8 }}>
-        <button onClick={copy} style={{ flex: 1, background: brandGradient, color: "#fff", borderRadius: 10, padding: 10, fontWeight: 700, fontSize: 12.5 }}>
+      <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
+        <button onClick={copy} style={{ flex: 1, background: brandGradient, color: "#fff", borderRadius: 10, padding: 8, fontWeight: 700, fontSize: 12 }}>
           {copied ? "Copied ✓" : "Copy invite"}
         </button>
-        <button onClick={regenerate} style={{ padding: "10px 14px", borderRadius: 10, border: `1px solid ${T.border}`, color: T.textMuted }}>
+        <button onClick={regenerate} title="Generate new invite code" style={{ padding: "8px 12px", borderRadius: 10, border: `1px solid ${T.border}`, color: T.textMuted }}>
           <RefreshCw size={14} />
         </button>
       </div>
+
+      {members.length > 0 && (
+        <div style={{ marginTop: 6 }}>
+          <p style={{ margin: "0 0 4px", fontSize: 10.5, fontWeight: 700, color: T.textFaint, textTransform: "uppercase" }}>Members ({members.length})</p>
+          {members.map((m) => (
+            <div key={m.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 0" }}>
+              <Avatar name={m.name} size={24} color={m.avatarColor} avatarUrl={m.avatarUrl} />
+              <span style={{ flex: 1, fontSize: 12, color: T.text }}>
+                {m.name}{adminIds.includes(m.id) ? " · Admin" : ""}
+              </span>
+              {isAdmin && m.id !== me?.id && (
+                <button onClick={() => removeMember(m.id)} style={{ fontSize: 10.5, fontWeight: 700, color: "#EF4444" }}>Remove</button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {isAdmin && candidates.length > 0 && (
+        <div style={{ marginTop: 8 }}>
+          <p style={{ margin: "0 0 4px", fontSize: 10.5, fontWeight: 700, color: T.textFaint, textTransform: "uppercase" }}>Add members</p>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+            {candidates.slice(0, 8).map((u) => (
+              <button key={u.id} onClick={() => addMember(u.id)} style={{ fontSize: 11, fontWeight: 600, background: T.bg, border: `1px solid ${T.border}`, color: T.text, borderRadius: 999, padding: "4px 9px" }}>
+                + {u.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -3971,37 +4284,61 @@ function GroupInvitePanel({ T, chat, onClose }) {
 
 // Renders a poll message: tap an option to vote (single-choice; tapping your own vote
 // again un-votes). Percentages are computed from total votes across all options.
-function PollCard({ T, chatId, msgId, poll, meId }) {
+function PollCard({ T, chatId, msgId, poll, meId, canClose }) {
   const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
   const totalVotes = poll.options.reduce((sum, o) => sum + o.votes.length, 0);
 
   const vote = async (optionId) => {
+    if (busy || poll.closed) return;
+    setBusy(true);
+    setErr("");
+    try { await api.votePoll(chatId, msgId, optionId); }
+    catch (e) { setErr(e.message || "Vote failed"); }
+    finally { setBusy(false); }
+  };
+
+  const close = async () => {
     if (busy) return;
     setBusy(true);
-    try { await api.votePoll(chatId, msgId, optionId); }
+    setErr("");
+    try { await api.closePoll(chatId, msgId); }
+    catch (e) { setErr(e.message || "Could not close poll"); }
     finally { setBusy(false); }
   };
 
   return (
-    <div style={{ minWidth: 200 }}>
-      <p style={{ margin: "0 0 8px", fontWeight: 700, fontSize: 13 }}>{poll.question}</p>
+    <div style={{ minWidth: 210 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 8 }}>
+        <p style={{ margin: 0, fontWeight: 700, fontSize: 13 }}>{poll.question}</p>
+        {poll.closed && <span style={{ fontSize: 9.5, fontWeight: 700, color: "#EF4444", background: "rgba(239,68,68,0.12)", borderRadius: 999, padding: "2px 7px" }}>Closed</span>}
+      </div>
       {poll.options.map((o) => {
         const pct = totalVotes ? Math.round((o.votes.length / totalVotes) * 100) : 0;
         const mine = o.votes.includes(meId);
         return (
-          <button key={o.id} onClick={() => vote(o.id)} disabled={busy} style={{
+          <button key={o.id} onClick={() => vote(o.id)} disabled={busy || poll.closed} style={{
             position: "relative", width: "100%", textAlign: "left", borderRadius: 10, padding: "8px 10px",
-            marginBottom: 6, overflow: "hidden", border: `1px solid ${mine ? violet : "rgba(0,0,0,.1)"}`, background: "rgba(255,255,255,.5)",
+            marginBottom: 6, overflow: "hidden", border: `1px solid ${mine ? violet : T.border}`, background: T.bg, color: T.text,
+            cursor: poll.closed ? "default" : "pointer",
           }}>
-            <div style={{ position: "absolute", inset: 0, width: `${pct}%`, background: mine ? "rgba(124,111,224,.25)" : "rgba(0,0,0,.06)", transition: "width .2s" }} />
+            <div style={{ position: "absolute", inset: 0, width: `${pct}%`, background: mine ? "rgba(124,111,224,.28)" : "rgba(0,168,132,.14)", transition: "width .2s" }} />
             <div style={{ position: "relative", display: "flex", justifyContent: "space-between", fontSize: 12.5 }}>
               <span>{mine ? "✓ " : ""}{o.text}</span>
-              <span>{pct}%</span>
+              <span style={{ fontWeight: 700 }}>{pct}%</span>
             </div>
           </button>
         );
       })}
-      <p style={{ margin: "4px 0 0", fontSize: 10.5, opacity: .65 }}>{totalVotes} vote{totalVotes !== 1 ? "s" : ""}</p>
+      {err && <p style={{ margin: "2px 0 4px", fontSize: 10.5, color: "#EF4444" }}>{err}</p>}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 4 }}>
+        <p style={{ margin: 0, fontSize: 10.5, opacity: .65 }}>{totalVotes} vote{totalVotes !== 1 ? "s" : ""}</p>
+        {canClose && !poll.closed && (
+          <button onClick={close} disabled={busy} style={{ fontSize: 10.5, fontWeight: 700, color: "#EF4444" }}>
+            Close poll
+          </button>
+        )}
+      </div>
     </div>
   );
 }
