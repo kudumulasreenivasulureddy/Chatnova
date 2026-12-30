@@ -248,6 +248,58 @@ try {
     method: "POST", headers: { Authorization: `Bearer ${login.accessToken}` }, body: fdBad,
   });
   assert(upBad.status === 400, "POST /api/upload blocks dangerous .html file (400)");
+  const dlOk = await fetch(`${BASE}${upOkData.fileUrl}`);
+  assert(dlOk.status === 200 && (await dlOk.text()) === "hello chatnova", "GET /uploads/:file serves uploaded document");
+
+  // Verify extensionless image upload falls back to MIME extension
+  const fdNoExt = new FormData();
+  fdNoExt.append("file", new Blob([new Uint8Array([137, 80, 78, 71])], { type: "image/png" }), "photo");
+  const upNoExt = await fetch(`${BASE}/api/upload`, {
+    method: "POST", headers: { Authorization: `Bearer ${login.accessToken}` }, body: fdNoExt,
+  });
+  const upNoExtData = await upNoExt.json();
+  assert(upNoExt.status === 201 && upNoExtData.fileUrl.endsWith(".png"), "POST /api/upload infers .png extension from MIME");
+
+  // Verify Sticker message
+  const stickerMsg = await (await fetch(`${BASE}/api/chats/${cid}/messages`, {
+    method: "POST", headers: h,
+    body: JSON.stringify({ kind: "sticker", text: "🎉" }),
+  })).json();
+  assert(stickerMsg.kind === "sticker" && stickerMsg.text === "🎉", "POST /messages stores sticker");
+
+  // Verify Location & Live Location (send -> update -> stop)
+  const locMsg = await (await fetch(`${BASE}/api/chats/${cid}/messages`, {
+    method: "POST", headers: h,
+    body: JSON.stringify({ kind: "location", location: { lat: 17.385, lng: 78.4867 } }),
+  })).json();
+  assert(locMsg.kind === "location" && locMsg.location.lat === 17.385, "POST /messages stores shared location");
+  const liveMsg = await (await fetch(`${BASE}/api/chats/${cid}/messages`, {
+    method: "POST", headers: h,
+    body: JSON.stringify({ kind: "live_location", location: { lat: 17.385, lng: 78.4867 }, liveDurationMs: 15 * 60000 }),
+  })).json();
+  assert(liveMsg.kind === "live_location" && liveMsg.liveUntil > Date.now(), "POST /messages starts live location");
+  const liveUpd = await (await fetch(`${BASE}/api/chats/${cid}/messages/${liveMsg.id}/live-location`, {
+    method: "PATCH", headers: h,
+    body: JSON.stringify({ lat: 17.4, lng: 78.5 }),
+  })).json();
+  assert(liveUpd.location.lat === 17.4 && liveUpd.location.lng === 78.5, "PATCH /live-location updates coordinates");
+  const liveStop = await (await fetch(`${BASE}/api/chats/${cid}/messages/${liveMsg.id}/live-location/stop`, {
+    method: "POST", headers: h,
+  })).json();
+  assert(liveStop.liveUntil <= Date.now(), "POST /live-location/stop ends sharing");
+
+  // Verify Schedule message (create -> list -> cancel)
+  const futureAt = Date.now() + 10 * 60 * 1000;
+  const schedRes = await fetch(`${BASE}/api/chats/${cid}/schedule`, {
+    method: "POST", headers: h,
+    body: JSON.stringify({ text: "Scheduled ping", sendAt: futureAt }),
+  });
+  const sched = await schedRes.json();
+  assert(schedRes.status === 201 && sched.text === "Scheduled ping", "POST /schedule creates scheduled message");
+  const schedList = await (await fetch(`${BASE}/api/chats/${cid}/scheduled`, { headers: h })).json();
+  assert(schedList.some((s) => s.id === sched.id), "GET /scheduled lists pending message");
+  const schedDel = await fetch(`${BASE}/api/scheduled/${sched.id}`, { method: "DELETE", headers: h });
+  assert(schedDel.status === 200, "DELETE /scheduled/:id cancels scheduled message");
 
   console.log("\nAll Chatnova verification checks passed.");
 } finally {

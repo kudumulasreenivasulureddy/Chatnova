@@ -26,6 +26,7 @@ router.post("/:chatId/schedule", async (req, res) => {
     sendAt: sendAtMs,
     createdAt: Date.now(),
   };
+  db.data.scheduled ||= [];
   db.data.scheduled.push(scheduled);
   await db.write();
   res.status(201).json(scheduled);

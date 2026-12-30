@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import QRCode from "qrcode";
 import jsQR from "jsqr";
-import { api, getServerOrigin, setServerOrigin, safeRandomUUID } from "./api.js";
+import { api, getServerOrigin, setServerOrigin, resolveMediaUrl, safeRandomUUID } from "./api.js";
 import { connectSocket, connectQrSocket, getSocket, disconnectSocket, subscribeConnectionState, forceReconnectSocket } from "./socket.js";
 import { subscribeCollection, setLastSeq } from "./realtimeDb.js";
 import { enqueue, flushQueue, getQueue } from "./v8/offlineQueue.js";
@@ -830,7 +830,7 @@ function Avatar({ name, size = 40, online, color = "#7C6FE0", avatarUrl }) {
   return (
     <div style={{ position: "relative", flexShrink: 0 }}>
       {avatarUrl ? (
-        <img src={avatarUrl} alt={name} style={{ width: size, height: size, borderRadius: "50%", objectFit: "cover", display: "block" }} />
+        <img src={resolveMediaUrl(avatarUrl)} alt={name} style={{ width: size, height: size, borderRadius: "50%", objectFit: "cover", display: "block" }} />
       ) : (
         <div style={{
           width: size, height: size, borderRadius: "50%", background: color, color: "#fff",
@@ -1941,8 +1941,8 @@ function StatusViewerScreen({ T, userId, isMine, onBack, onDeleted }) {
 
       <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
         {current.kind === "text" && <p style={{ color: "#fff", fontSize: 24, fontWeight: 600, textAlign: "center" }}>{current.text}</p>}
-        {current.kind === "photo" && <img src={current.fileUrl} alt="" style={{ maxWidth: "100%", maxHeight: "100%", borderRadius: 10 }} />}
-        {current.kind === "video" && <video src={current.fileUrl} autoPlay controls style={{ maxWidth: "100%", maxHeight: "100%", borderRadius: 10 }} />}
+        {current.kind === "photo" && <img src={resolveMediaUrl(current.fileUrl)} alt="" style={{ maxWidth: "100%", maxHeight: "100%", borderRadius: 10 }} />}
+        {current.kind === "video" && <video src={resolveMediaUrl(current.fileUrl)} autoPlay controls style={{ maxWidth: "100%", maxHeight: "100%", borderRadius: 10 }} />}
       </div>
 
       {/* Tap zones: left third = previous, right two-thirds = next */}
@@ -2969,7 +2969,7 @@ function CreateGroupScreen({ T, onBack, onCreated }) {
 }
 
 /* ---------------- Message bubble ---------------- */
-function MessageBubble({ T, m, mine, meId, senderName, onOpenImage, onReply, onCopy, onEdit, onDelete, onReact, onStar, onPin, onForward, onStopLive }) {
+function MessageBubble({ T, m, mine, meId, senderName, onOpenImage, onReply, onCopy, onEdit, onDelete, onReact, onStar, onPin, onForward, onStopLive, onPollUpdated }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(m.text);
@@ -2979,20 +2979,21 @@ function MessageBubble({ T, m, mine, meId, senderName, onOpenImage, onReply, onC
   const reactionList = Object.values(m.reactions || {});
 
   const renderContent = () => {
+    const mediaUrl = resolveMediaUrl(m.fileUrl);
     if (m.kind === "image") return (
       <img
-        src={m.fileUrl}
+        src={mediaUrl}
         alt={m.text || "Shared image"}
         onClick={(e) => {
-          if (onOpenImage) { e.stopPropagation(); onOpenImage({ url: m.fileUrl, name: m.text || "image" }); }
+          if (onOpenImage) { e.stopPropagation(); onOpenImage({ url: mediaUrl, name: m.text || "image" }); }
         }}
         style={{ maxWidth: 260, maxHeight: 280, objectFit: "cover", borderRadius: 10, display: "block", cursor: "zoom-in" }}
       />
     );
-    if (m.kind === "video") return <video src={m.fileUrl} controls style={{ maxWidth: 260, maxHeight: 280, borderRadius: 10, display: "block" }} />;
+    if (m.kind === "video") return <video src={mediaUrl} controls style={{ maxWidth: 260, maxHeight: 280, borderRadius: 10, display: "block" }} />;
     if (m.kind === "sticker") return <span style={{ fontSize: 46, lineHeight: 1, display: "block" }}>{m.text}</span>;
-    if (m.kind === "poll" && m.poll) return <PollCard T={T} chatId={m.chatId} msgId={m.id} poll={m.poll} meId={meId} canClose={mine && !m.poll.closed} />;
-    if (m.kind === "voice") return <audio src={m.fileUrl} controls style={{ height: 34 }} />;
+    if (m.kind === "poll" && m.poll) return <PollCard T={T} chatId={m.chatId} msgId={m.id} poll={m.poll} meId={meId} canClose={mine && !m.poll.closed} onUpdated={onPollUpdated} />;
+    if (m.kind === "voice") return <audio src={mediaUrl} controls style={{ height: 34 }} />;
     if ((m.kind === "location" || m.kind === "live_location") && m.location) {
       const { lat, lng } = m.location;
       const isLive = m.kind === "live_location";
@@ -3000,22 +3001,23 @@ function MessageBubble({ T, m, mine, meId, senderName, onOpenImage, onReply, onC
       return (
         <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
           <a href={`https://www.google.com/maps?q=${lat},${lng}`} target="_blank" rel="noreferrer" style={{ display: "flex", flexDirection: "column", gap: 4, color: "inherit", textDecoration: "none" }}>
-            <div style={{ width: 180, height: 100, borderRadius: 10, background: T.bg, display: "flex", alignItems: "center", justifyContent: "center" }}>
+            <div style={{ width: 196, height: 96, borderRadius: 10, background: T.bg, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 4 }}>
               <MapPin size={26} color="#E0708A" />
+              <span style={{ fontSize: 10, color: T.textMuted }}>{Number(lat).toFixed(4)}, {Number(lng).toFixed(4)}</span>
             </div>
             <span style={{ fontSize: 11.5, textDecoration: "underline" }}>
-              {isLive ? (stillLive ? "Live location · updating" : "Live location ended") : "Shared location"}
+              {isLive ? (stillLive ? "Live location · updating" : "Live location ended") : "Shared location · open map"}
             </span>
           </a>
           {mine && stillLive && (
-            <button onClick={() => onStopLive(m.id)} style={{ alignSelf: "flex-start", fontSize: 10.5, fontWeight: 700, color: "#E0708A" }}>Stop sharing</button>
+            <button onClick={(e) => { e.stopPropagation(); onStopLive(m.id); }} style={{ alignSelf: "flex-start", fontSize: 10.5, fontWeight: 700, color: "#E0708A" }}>Stop sharing</button>
           )}
         </div>
       );
     }
     if (m.kind === "document") {
       return (
-        <a href={m.fileUrl} target="_blank" rel="noreferrer" style={{ display: "flex", alignItems: "center", gap: 8, color: "inherit", textDecoration: "none" }}>
+        <a href={mediaUrl} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} style={{ display: "flex", alignItems: "center", gap: 8, color: "inherit", textDecoration: "none" }}>
           <FileText size={20} /> <span style={{ fontSize: 12.5, textDecoration: "underline" }}>{m.text || "Document"}</span>
         </a>
       );
@@ -3341,6 +3343,9 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
       lastSyncRef.current = Math.max(lastSyncRef.current, msg.time || Date.now());
       const final = await decryptMsg(msg);
       setMessages((p) => mergeMessage(p, final));
+      if (msg.wasScheduled && msg.from === me.id) {
+        refreshScheduled();
+      }
       if (msg.from !== me.id) {
         socket?.emit("message:delivered", { chatId: chat.id, messageId: msg.id });
         api.markSeen(chat.id).catch(() => {});
@@ -3418,7 +3423,15 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
     setStickerOpen((v) => (panel === "sticker" ? !v : false));
     setPollOpen((v) => (panel === "poll" ? !v : false));
     setLocationPickerOpen((v) => (panel === "location" ? !v : false));
-    setScheduleOpen((v) => (panel === "schedule" ? !v : false));
+    setScheduleOpen((v) => {
+      const next = panel === "schedule" ? !v : false;
+      if (next) {
+        const d = new Date(Date.now() + 5 * 60 * 1000);
+        const pad = (n) => String(n).padStart(2, "0");
+        setScheduleAt((cur) => cur || `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`);
+      }
+      return next;
+    });
     setAttachMenuOpen((v) => (panel === "attach" ? !v : false));
   }, []);
 
@@ -3528,13 +3541,20 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
   };
 
   const scheduleText = async () => {
-    if (!text.trim() || !scheduleAt) return;
+    if (!text.trim() || !scheduleAt) {
+      onNotify?.({ title: "Schedule", body: "Type a message and pick a future date & time.", tone: "warn" });
+      return;
+    }
+    const sendAt = new Date(scheduleAt).getTime();
+    if (!Number.isFinite(sendAt) || sendAt <= Date.now()) {
+      onNotify?.({ title: "Invalid time", body: "Pick a date & time in the future.", tone: "warn" });
+      return;
+    }
     try {
-      const sendAt = new Date(scheduleAt).getTime();
       await api.scheduleMessage(chat.id, { text: text.trim(), sendAt });
       setText(""); setScheduleAt(""); setScheduleOpen(false);
       refreshScheduled();
-      onNotify?.({ title: "Scheduled", body: "Message scheduled successfully.", tone: "success", durationMs: 2500 });
+      onNotify?.({ title: "Scheduled", body: `Will send at ${new Date(sendAt).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}.`, tone: "success", durationMs: 2500 });
     } catch (e) {
       onNotify?.({ title: "Schedule failed", body: e.message || "Could not schedule message", tone: "error" });
     }
@@ -3697,36 +3717,51 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
     }
     setForwardingId(null);
   };
-  const shareLocation = () => {
+  const getPositionWithFallback = (onSuccess) => {
     if (!navigator.geolocation) {
       onNotify?.({ title: "Location unavailable", body: "This browser doesn't support location sharing.", tone: "error" });
       return;
     }
-    navigator.geolocation.getCurrentPosition(async (pos) => {
+    onNotify?.({ title: "Getting location…", body: "Please wait while we locate your device.", tone: "info", durationMs: 2500 });
+    navigator.geolocation.getCurrentPosition(
+      onSuccess,
+      (err) => {
+        if (err?.code === 1) {
+          onNotify?.({ title: "Location permission denied", body: "Allow location access in your browser settings.", tone: "error" });
+          return;
+        }
+        // Fallback for indoor/mobile GPS where high-accuracy times out
+        navigator.geolocation.getCurrentPosition(
+          onSuccess,
+          (err2) => {
+            onNotify?.({ title: "Location failed", body: err2?.message || "Could not determine your location.", tone: "error" });
+          },
+          { enableHighAccuracy: false, timeout: 15000, maximumAge: 60000 }
+        );
+      },
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 15000 }
+    );
+  };
+  const shareLocation = () => {
+    getPositionWithFallback(async (pos) => {
       try {
         const msg = await api.sendLocation(chat.id, pos.coords.latitude, pos.coords.longitude);
         setMessages((p) => (p.some((m) => m.id === msg.id) ? p : [...p, msg]));
       } catch (e) {
         onNotify?.({ title: "Location failed", body: e.message || "Could not send location.", tone: "error" });
       }
-    }, (err) => {
-      onNotify?.({ title: "Location permission denied", body: err.message || "Allow location access in your browser settings.", tone: "error" });
-    }, { enableHighAccuracy: true, timeout: 10000 });
+    });
   };
   const liveWatchRef = useRef(null);
   const shareLiveLocation = (durationMs) => {
-    if (!navigator.geolocation) {
-      onNotify?.({ title: "Location unavailable", body: "This browser doesn't support live location.", tone: "error" });
-      return;
-    }
-    navigator.geolocation.getCurrentPosition(async (pos) => {
+    getPositionWithFallback(async (pos) => {
       try {
         const msg = await api.shareLiveLocation(chat.id, pos.coords.latitude, pos.coords.longitude, durationMs);
         setMessages((p) => (p.some((m) => m.id === msg.id) ? p : [...p, msg]));
         setLocationPickerOpen(false);
         const watchId = navigator.geolocation.watchPosition(async (p2) => {
           try { await api.updateLiveLocation(chat.id, msg.id, p2.coords.latitude, p2.coords.longitude); } catch {}
-        }, () => {}, { enableHighAccuracy: true });
+        }, () => {}, { enableHighAccuracy: false, maximumAge: 10000 });
         const intervalId = setInterval(() => {
           if (Date.now() > msg.liveUntil) { navigator.geolocation.clearWatch(watchId); clearInterval(intervalId); }
         }, 10000);
@@ -3734,9 +3769,7 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
       } catch (e) {
         onNotify?.({ title: "Live location failed", body: e.message || "Could not start live location.", tone: "error" });
       }
-    }, (err) => {
-      onNotify?.({ title: "Location permission denied", body: err.message || "Allow location access in your browser settings.", tone: "error" });
-    }, { enableHighAccuracy: true, timeout: 10000 });
+    });
   };
   const stopLive = async (msgId) => {
     if (liveWatchRef.current?.msgId === msgId) {
@@ -3949,7 +3982,7 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
                     </span>
                   </div>
                 )}
-                <MessageBubble T={T} m={m} mine={m.from === me.id} meId={me.id} senderName={senderName} onOpenImage={setLightboxImage} onReply={setReplyTo} onCopy={copyMessageText} onEdit={editMsg} onDelete={deleteMsg} onReact={reactMsg} onStar={starMsg} onPin={pinMsg} onForward={setForwardingId} onStopLive={stopLive} />
+                <MessageBubble T={T} m={m} mine={m.from === me.id} meId={me.id} senderName={senderName} onOpenImage={setLightboxImage} onReply={setReplyTo} onCopy={copyMessageText} onEdit={editMsg} onDelete={deleteMsg} onReact={reactMsg} onStar={starMsg} onPin={pinMsg} onForward={setForwardingId} onStopLive={stopLive} onPollUpdated={(updated) => setMessages((p) => p.map((x) => (x.id === updated.id ? updated : x)))} />
               </React.Fragment>
             );
           })
@@ -4071,6 +4104,10 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
                 <button
                   key={`${stickerCategory}-${s}`}
                   onClick={async () => {
+                    if (chat.isSecret) {
+                      onNotify?.({ title: "Secret Chat", body: "Stickers aren't supported in Secret Chats yet.", tone: "warn" });
+                      return;
+                    }
                     try {
                       const msg = await api.sendSticker(chat.id, s);
                       setMessages((p) => (p.some((m) => m.id === msg.id) ? p : [...p, msg]));
@@ -4119,11 +4156,16 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
       )}
 
       {scheduleOpen && (
-        <div style={{ display: "flex", alignItems: "center", gap: 8, padding: 10, borderTop: `1px solid ${T.border}` }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, padding: 10, borderTop: `1px solid ${T.border}`, background: T.card }}>
           <input type="datetime-local" value={scheduleAt} onChange={(e) => setScheduleAt(e.target.value)}
-            style={{ flex: 1, border: `1px solid ${T.border}`, borderRadius: 10, padding: 8, fontSize: 12.5, background: T.bg, color: T.text }} />
+            style={{ flex: 1, minWidth: 0, border: `1px solid ${T.border}`, borderRadius: 10, padding: 8, fontSize: 12.5, background: T.bg, color: T.text }} />
           <button onClick={scheduleText} disabled={!text.trim() || !scheduleAt}
-            style={{ background: brandGradient, color: "#fff", borderRadius: 10, padding: "8px 12px", fontSize: 12, fontWeight: 700 }}>
+            style={{
+              borderRadius: 10, padding: "8px 12px", fontSize: 12, fontWeight: 700, flexShrink: 0,
+              background: (!text.trim() || !scheduleAt) ? T.bg : brandGradient,
+              color: (!text.trim() || !scheduleAt) ? T.textFaint : "#fff",
+              border: (!text.trim() || !scheduleAt) ? `1px solid ${T.border}` : "none",
+            }}>
             Schedule
           </button>
         </div>
@@ -4374,16 +4416,19 @@ function GroupInvitePanel({ T, chat, detail, me, onNotify, onUpdated, onClose })
 
 // Renders a poll message: tap an option to vote (single-choice; tapping your own vote
 // again un-votes). Percentages are computed from total votes across all options.
-function PollCard({ T, chatId, msgId, poll, meId, canClose }) {
+function PollCard({ T, chatId, msgId, poll, meId, canClose, onUpdated }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const totalVotes = poll.options.reduce((sum, o) => sum + o.votes.length, 0);
+  const totalVotes = (poll.options || []).reduce((sum, o) => sum + (o.votes || []).length, 0);
 
   const vote = async (optionId) => {
     if (busy || poll.closed) return;
     setBusy(true);
     setErr("");
-    try { await api.votePoll(chatId, msgId, optionId); }
+    try {
+      const updated = await api.votePoll(chatId, msgId, optionId);
+      if (updated?.id) onUpdated?.(updated);
+    }
     catch (e) { setErr(e.message || "Vote failed"); }
     finally { setBusy(false); }
   };
@@ -4392,7 +4437,10 @@ function PollCard({ T, chatId, msgId, poll, meId, canClose }) {
     if (busy) return;
     setBusy(true);
     setErr("");
-    try { await api.closePoll(chatId, msgId); }
+    try {
+      const updated = await api.closePoll(chatId, msgId);
+      if (updated?.id) onUpdated?.(updated);
+    }
     catch (e) { setErr(e.message || "Could not close poll"); }
     finally { setBusy(false); }
   };
@@ -4403,11 +4451,12 @@ function PollCard({ T, chatId, msgId, poll, meId, canClose }) {
         <p style={{ margin: 0, fontWeight: 700, fontSize: 13 }}>{poll.question}</p>
         {poll.closed && <span style={{ fontSize: 9.5, fontWeight: 700, color: "#EF4444", background: "rgba(239,68,68,0.12)", borderRadius: 999, padding: "2px 7px" }}>Closed</span>}
       </div>
-      {poll.options.map((o) => {
-        const pct = totalVotes ? Math.round((o.votes.length / totalVotes) * 100) : 0;
-        const mine = o.votes.includes(meId);
+      {(poll.options || []).map((o) => {
+        const votes = o.votes || [];
+        const pct = totalVotes ? Math.round((votes.length / totalVotes) * 100) : 0;
+        const mine = votes.includes(meId);
         return (
-          <button key={o.id} onClick={() => vote(o.id)} disabled={busy || poll.closed} style={{
+          <button key={o.id} onClick={(e) => { e.stopPropagation(); vote(o.id); }} disabled={busy || poll.closed} style={{
             position: "relative", width: "100%", textAlign: "left", borderRadius: 10, padding: "8px 10px",
             marginBottom: 6, overflow: "hidden", border: `1px solid ${mine ? violet : T.border}`, background: T.bg, color: T.text,
             cursor: poll.closed ? "default" : "pointer",
@@ -4424,7 +4473,7 @@ function PollCard({ T, chatId, msgId, poll, meId, canClose }) {
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 4 }}>
         <p style={{ margin: 0, fontSize: 10.5, opacity: .65 }}>{totalVotes} vote{totalVotes !== 1 ? "s" : ""}</p>
         {canClose && !poll.closed && (
-          <button onClick={close} disabled={busy} style={{ fontSize: 10.5, fontWeight: 700, color: "#EF4444" }}>
+          <button onClick={(e) => { e.stopPropagation(); close(); }} disabled={busy} style={{ fontSize: 10.5, fontWeight: 700, color: "#EF4444" }}>
             Close poll
           </button>
         )}

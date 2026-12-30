@@ -36,8 +36,35 @@ function kindFromMime(mime = "") {
   return null;
 }
 
+const DEFAULT_EXT_BY_MIME = {
+  "image/jpeg": ".jpg",
+  "image/png": ".png",
+  "image/gif": ".gif",
+  "image/webp": ".webp",
+  "video/mp4": ".mp4",
+  "video/webm": ".webm",
+  "video/quicktime": ".mov",
+  "audio/webm": ".webm",
+  "audio/mpeg": ".mp3",
+  "audio/ogg": ".ogg",
+  "audio/wav": ".wav",
+  "audio/mp4": ".m4a",
+  "audio/x-m4a": ".m4a",
+  "audio/aac": ".aac",
+  "application/pdf": ".pdf",
+  "text/plain": ".txt",
+  "text/csv": ".csv",
+};
+
+function resolvedExt(file) {
+  const raw = path.extname(file.originalname || "").toLowerCase();
+  if (raw) return raw;
+  const baseMime = String(file.mimetype || "").split(";")[0].trim().toLowerCase();
+  return DEFAULT_EXT_BY_MIME[baseMime] || "";
+}
+
 function fileFilter(req, file, cb) {
-  const ext = path.extname(file.originalname).toLowerCase();
+  const ext = resolvedExt(file);
   if (BLOCKED_EXTS.includes(ext)) return cb(new Error("This file type isn't allowed."));
 
   const kind = kindFromMime(file.mimetype);
@@ -54,7 +81,7 @@ const storage = multer.diskStorage({
     // Always a fresh UUID name — the original filename is never used on disk (prevents
     // path traversal and filename-based attacks); it's only echoed back as display text,
     // which React renders as text (auto-escaped), not HTML, so it can't inject markup.
-    const ext = path.extname(file.originalname).toLowerCase();
+    const ext = resolvedExt(file);
     cb(null, `${uuid()}${ext}`);
   },
 });

@@ -24,6 +24,13 @@ export function setServerOrigin(url) {
   if (clean) localStorage.setItem("pc_server_url", clean);
   else localStorage.removeItem("pc_server_url");
 }
+export function resolveMediaUrl(url) {
+  if (!url) return "";
+  if (/^(https?:|data:|blob:)/i.test(url)) return url;
+  const origin = getServerOrigin();
+  if (!origin) return url;
+  return `${origin}${url.startsWith("/") ? url : `/${url}`}`;
+}
 const getBase = () => `${getServerOrigin()}/api`;
 
 export function safeRandomUUID() {

@@ -27,6 +27,7 @@ import {
   emitToChatMembers,
   getLanUrls,
   getOnlineUserIds,
+  isUserOnline,
   getLastSeenMap,
   getRealtimeStats,
   gracefulShutdownRealtime,
@@ -160,10 +161,12 @@ const scheduledTimer = setInterval(async () => {
     const toEmit = [];
     for (const item of due) {
       const chat = db.data.chats.find((c) => c.id === item.chatId);
+      const otherOnline = chat ? chat.members.filter((m) => m !== item.from && isUserOnline(m)) : [];
       const message = {
         id: uuid(), chatId: item.chatId, from: item.from, text: item.text,
         kind: item.kind || "text", fileUrl: item.fileUrl || null, time: Date.now(),
-        updatedAt: Date.now(), status: "sent", seenBy: [], deliveredTo: [], reactions: {}, wasScheduled: true,
+        updatedAt: Date.now(), status: otherOnline.length > 0 ? "delivered" : "sent",
+        seenBy: [], deliveredTo: otherOnline, reactions: {}, starredBy: [], mentions: [], wasScheduled: true,
       };
       db.data.messages.push(message);
       if (chat) toEmit.push({ chat, message });
