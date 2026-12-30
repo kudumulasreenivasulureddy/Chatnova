@@ -1886,7 +1886,7 @@ function StatusViewerScreen({ T, userId, isMine, onBack, onDeleted }) {
     return () => clearInterval(t);
   }, [current?.id]);
 
-  const loadViewers = () => current && api.statusViewers(current.id).then(setViewers);
+  const loadViewers = () => current && api.statusViewers(current.id).then(setViewers).catch(() => {});
 
   const remove = async () => {
     await api.deleteStatus(current.id);
@@ -2083,7 +2083,7 @@ function HomeScreen({ T, dark, setDark, unreadAlerts = 0, presence, connState, m
   useEffect(() => {
     const q = query.trim();
     if (!q) { setResults(null); return; }
-    const t = setTimeout(() => api.search(q).then(setResults), 250);
+    const t = setTimeout(() => api.search(q).then(setResults).catch(() => setResults([])), 250);
     return () => clearTimeout(t);
   }, [query]);
 
@@ -2549,7 +2549,7 @@ function ProfileScreen({ T, dark, setDark, me, setMe, onBack, onLogout, onOpenDe
 /* ---------------- Privacy Dashboard (V4) ---------------- */
 function PrivacyDashboardScreen({ T, onBack }) {
   const [data, setData] = useState(null);
-  useEffect(() => { api.getPrivacyDashboard().then(setData); }, []);
+  useEffect(() => { api.getPrivacyDashboard().then(setData).catch(() => {}); }, []);
 
   const Row = ({ label, value, warn }) => (
     <div style={{ display: "flex", justifyContent: "space-between", padding: "9px 0", borderBottom: `1px solid ${T.border}` }}>
@@ -2602,7 +2602,7 @@ function AppLockSetupScreen({ T, onBack }) {
   const [hasPasskey, setHasPasskey] = useState(false);
 
   const refresh = () => {
-    api.appLockStatus().then(setStatus);
+    api.appLockStatus().then(setStatus).catch(() => {});
     api.webauthnCredentials().then((c) => setHasPasskey(c.length > 0)).catch(() => {});
   };
   useEffect(refresh, []);
@@ -2698,10 +2698,10 @@ function HiddenChatsScreen({ T, onBack, onOpenChat }) {
   const [lockEnabled, setLockEnabled] = useState(true);
 
   useEffect(() => {
-    api.appLockStatus().then((s) => { setLockEnabled(s.enabled); if (!s.enabled) { setAuthed(true); load(); } });
+    api.appLockStatus().then((s) => { setLockEnabled(s.enabled); if (!s.enabled) { setAuthed(true); load(); } }).catch(() => {});
   }, []);
 
-  const load = () => api.listHiddenChats().then(setChats);
+  const load = () => api.listHiddenChats().then(setChats).catch(() => {});
 
   const verify = async () => {
     setError("");
@@ -2750,7 +2750,7 @@ function HiddenChatsScreen({ T, onBack, onOpenChat }) {
 /* ---------------- Privacy Controls (V4) ---------------- */
 function PrivacyControlsScreen({ T, onBack }) {
   const [settings, setSettings] = useState(null);
-  useEffect(() => { api.getPrivacySettings().then(setSettings); }, []);
+  useEffect(() => { api.getPrivacySettings().then(setSettings).catch(() => {}); }, []);
 
   const update = async (field, value) => {
     setSettings((s) => ({ ...s, [field]: value }));
@@ -2800,7 +2800,7 @@ function PrivacyControlsScreen({ T, onBack }) {
 /* ---------------- Blocked Users (V4) ---------------- */
 function BlockedUsersScreen({ T, onBack }) {
   const [blocked, setBlocked] = useState([]);
-  const refresh = () => api.listBlocked().then(setBlocked);
+  const refresh = () => api.listBlocked().then(setBlocked).catch(() => {});
   useEffect(refresh, []);
   const unblock = async (userId) => { await api.unblockUser(userId); refresh(); };
 
@@ -2835,7 +2835,7 @@ function CreateGroupScreen({ T, onBack, onCreated }) {
   const [joinError, setJoinError] = useState("");
   const [joinBusy, setJoinBusy] = useState(false);
 
-  useEffect(() => { api.listUsers().then(setUsers); }, []);
+  useEffect(() => { api.listUsers().then(setUsers).catch(() => {}); }, []);
 
   const toggle = (id) => {
     if (isSecret) { setSelected([id]); return; } // Secret Chat: pairwise ECDH only supports 2 people today (see ENCRYPTION.md)
@@ -4399,7 +4399,7 @@ function ForwardPicker({ T, onClose, onConfirm }) {
   const [selected, setSelected] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => { api.getChats().then((c) => { setChats(c); setLoading(false); }); }, []);
+  useEffect(() => { api.getChats().then((c) => { setChats(Array.isArray(c) ? c : []); }).catch(() => setChats([])).finally(() => setLoading(false)); }, []);
 
   const toggle = (id) => setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
 
@@ -5004,7 +5004,7 @@ function DeviceManagerScreen({ T, onBack }) {
   const streamRef = useRef(null);
   const myDeviceId = localStorage.getItem("pc_device_id");
 
-  const refresh = () => api.getDevices().then(setDevices);
+  const refresh = () => api.getDevices().then(setDevices).catch(() => {});
   useEffect(() => {
     refresh();
     const socket = getSocket();
@@ -5175,10 +5175,10 @@ function BackupScreen({ T, onBack }) {
   const [busy, setBusy] = useState(false);
   const [restoreResult, setRestoreResult] = useState(null);
 
-  const refresh = () => api.listBackups().then(setBackups);
+  const refresh = () => api.listBackups().then(setBackups).catch(() => {});
   useEffect(() => {
     refresh();
-    api.backupStatus().then((s) => setProvider(s.provider));
+    api.backupStatus().then((s) => setProvider(s.provider)).catch(() => {});
   }, []);
 
   const create = async () => { setBusy(true); await api.createBackup(); await refresh(); setBusy(false); };
@@ -5408,7 +5408,7 @@ function AIMemoryTab({ T }) {
 
 function AIRemindersTab({ T }) {
   const [reminders, setReminders] = useState([]);
-  const refresh = () => api.aiListReminders().then(setReminders);
+  const refresh = () => api.aiListReminders().then(setReminders).catch(() => {});
   useEffect(() => { refresh(); }, []);
   const dismiss = async (id) => { await api.aiDismissReminder(id); refresh(); };
 
@@ -5441,7 +5441,7 @@ function CommunitiesScreen({ T, onBack, onOpenCommunity }) {
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
 
-  const refresh = () => api.listCommunities().then(setMine);
+  const refresh = () => api.listCommunities().then(setMine).catch(() => {});
   useEffect(() => { refresh(); }, []);
 
   useEffect(() => {
@@ -5511,7 +5511,7 @@ function CommunitiesScreen({ T, onBack, onOpenCommunity }) {
 function CommunityDetailScreen({ T, communityId, me, onBack, onOpenGroup }) {
   const [c, setC] = useState(null);
   const [tab, setTab] = useState("about");
-  const refresh = () => api.getCommunity(communityId).then(setC);
+  const refresh = () => api.getCommunity(communityId).then(setC).catch(() => {});
   useEffect(() => { refresh(); }, [communityId]);
   if (!c) return <div style={{ padding: 20 }}><p style={{ fontSize: 12.5, color: T.textFaint }}>Loading…</p></div>;
 
@@ -5596,7 +5596,7 @@ function ChannelsScreen({ T, onBack, onOpenChannel }) {
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
 
-  const refresh = () => api.listChannels().then(setMine);
+  const refresh = () => api.listChannels().then(setMine).catch(() => {});
   useEffect(() => { refresh(); }, []);
   useEffect(() => {
     if (tab !== "discover" || !query.trim()) { setResults(null); return; }
@@ -5745,7 +5745,7 @@ function BusinessHubScreen({ T, onBack, onOpenDashboard, onOpenProfile }) {
   const [name, setName] = useState("");
   const [category, setCategory] = useState("");
 
-  useEffect(() => { api.getMyBusiness().then(setMine); }, []);
+  useEffect(() => { api.getMyBusiness().then(setMine).catch(() => {}); }, []);
   useEffect(() => {
     if (!query.trim()) { setResults(null); return; }
     const t = setTimeout(() => api.searchBusinessesApi(query.trim()).then((r) => setResults(r.results)), 250);
@@ -5820,8 +5820,8 @@ function BusinessProfileScreen({ T, businessId, onBack, onOpenChat }) {
   const [b, setB] = useState(null);
   const [products, setProducts] = useState([]);
   useEffect(() => {
-    api.getBusiness(businessId).then(setB);
-    api.listProducts(businessId).then((r) => setProducts(r.results || r));
+    api.getBusiness(businessId).then(setB).catch(() => {});
+    api.listProducts(businessId).then((r) => setProducts(r.results || r)).catch(() => {});
   }, [businessId]);
   if (!b) return null;
 
@@ -5959,7 +5959,7 @@ function EventsScreen({ T, onBack }) {
   const [creating, setCreating] = useState(false);
   const [form, setForm] = useState({ title: "", date: "", startTime: "", location: "", isOnline: false });
 
-  const refresh = () => api.listEvents().then(setEvents);
+  const refresh = () => api.listEvents().then(setEvents).catch(() => {});
   useEffect(() => {
     refresh();
     return subscribeCollection(["events"], () => refresh());
@@ -6021,7 +6021,7 @@ function EventsScreen({ T, onBack }) {
 ================================================================ */
 function NotificationsScreen({ T, onBack }) {
   const [list, setList] = useState([]);
-  const refresh = () => api.listNotifications().then(setList);
+  const refresh = () => api.listNotifications().then(setList).catch(() => {});
   useEffect(() => {
     refresh();
     const socket = getSocket();
@@ -6136,8 +6136,8 @@ function PaymentsHomeScreen({ T, onBack, onNav }) {
   const [info, setInfo] = useState(null);
   const [recent, setRecent] = useState([]);
   useEffect(() => {
-    api.paymentProviderInfo().then(setInfo);
-    api.listTransactions({ limit: 8 }).then((r) => setRecent(r.results));
+    api.paymentProviderInfo().then(setInfo).catch(() => {});
+    api.listTransactions({ limit: 8 }).then((r) => setRecent(r.results || [])).catch(() => {});
   }, []);
 
   const actions = [
@@ -6202,7 +6202,7 @@ function SendMoneyScreen({ T, onBack, prefill }) {
   const [error, setError] = useState("");
   const idemRef = useRef(safeRandomUUID());
 
-  useEffect(() => { if (step === "recipient") api.listUsers().then(setUsers); }, [step]);
+  useEffect(() => { if (step === "recipient") api.listUsers().then(setUsers).catch(() => {}); }, [step]);
 
   const send = async () => {
     setStep("processing"); setError("");
@@ -6441,7 +6441,7 @@ function TransactionHistoryScreen({ T, onBack, onOpenDetail }) {
   const [status, setStatus] = useState("");
   const [q, setQ] = useState("");
 
-  const refresh = () => api.listTransactions({ status, q }).then((r) => setItems(r.results));
+  const refresh = () => api.listTransactions({ status, q }).then((r) => setItems(r.results || [])).catch(() => {});
   useEffect(() => { refresh(); }, [status]);
   useEffect(() => { const t = setTimeout(refresh, 300); return () => clearTimeout(t); }, [q]);
 
@@ -6480,7 +6480,7 @@ function TransactionHistoryScreen({ T, onBack, onOpenDetail }) {
 function TransactionDetailScreen({ T, transactionId, me, onBack }) {
   const [t, setT] = useState(null);
   const [refunding, setRefunding] = useState(false);
-  const refresh = () => api.getTransactionDetail(transactionId).then(setT);
+  const refresh = () => api.getTransactionDetail(transactionId).then(setT).catch(() => {});
   useEffect(() => { refresh(); }, [transactionId]);
   if (!t) return null;
 
@@ -6532,9 +6532,9 @@ function PaymentRequestsScreen({ T, onBack, onPayRequest }) {
   const [users, setUsers] = useState([]);
   const [form, setForm] = useState({ payerId: "", amount: "", note: "" });
 
-  const refresh = () => api.listPaymentRequests(tab).then(setItems);
+  const refresh = () => api.listPaymentRequests(tab).then(setItems).catch(() => {});
   useEffect(() => { refresh(); }, [tab]);
-  useEffect(() => { if (creating) api.listUsers().then(setUsers); }, [creating]);
+  useEffect(() => { if (creating) api.listUsers().then(setUsers).catch(() => {}); }, [creating]);
 
   const create = async () => {
     if (!form.payerId || !form.amount) return;
@@ -6604,9 +6604,9 @@ function SplitBillScreen({ T, onBack }) {
   const [users, setUsers] = useState([]);
   const [form, setForm] = useState({ title: "", totalAmount: "", participantUserIds: [] });
 
-  const refresh = () => api.listSplitBills().then(setBills);
+  const refresh = () => api.listSplitBills().then(setBills).catch(() => {});
   useEffect(() => { refresh(); }, []);
-  useEffect(() => { if (creating) api.listUsers().then(setUsers); }, [creating]);
+  useEffect(() => { if (creating) api.listUsers().then(setUsers).catch(() => {}); }, [creating]);
 
   const toggleParticipant = (id) => setForm((f) => ({
     ...f, participantUserIds: f.participantUserIds.includes(id) ? f.participantUserIds.filter((x) => x !== id) : [...f.participantUserIds, id],
@@ -6683,8 +6683,8 @@ function BusinessPaymentsPanel({ T, businessId }) {
   const [amount, setAmount] = useState("");
   const [users, setUsers] = useState([]);
 
-  const refresh = () => api.listBusinessTransactions(businessId).then(setTransactions);
-  useEffect(() => { refresh(); api.listUsers().then(setUsers); }, [businessId]);
+  const refresh = () => api.listBusinessTransactions(businessId).then(setTransactions).catch(() => {});
+  useEffect(() => { refresh(); api.listUsers().then(setUsers).catch(() => {}); }, [businessId]);
 
   const requestPayment = async () => {
     if (!customerUserId || !amount) return;
@@ -6762,7 +6762,7 @@ function AIAssistantScreen({ T, onBack, onOpenSettings, onActionProposed }) {
   const scrollRef = useRef(null);
   const recognitionRef = useRef(null);
 
-  const refresh = () => api.aiGetConversation().then(setConvo);
+  const refresh = () => api.aiGetConversation().then(setConvo).catch(() => {});
   useEffect(() => { refresh(); }, []);
   useEffect(() => { scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" }); }, [convo, thinking]);
 
@@ -6854,11 +6854,11 @@ function AISettingsScreen({ T, onBack }) {
   const [providerInfo, setProviderInfo] = useState(null);
 
   const refresh = () => {
-    api.aiGetPreferences().then(setPrefs);
-    api.aiProviderStatus().then(setProviderInfo);
-    if (tab === "memory") api.aiListMemory().then(setMemory);
-    if (tab === "usage") api.aiGetUsage().then(setUsage);
-    if (tab === "audit") api.aiListAudit().then((r) => setAudit(r.results));
+    api.aiGetPreferences().then(setPrefs).catch(() => {});
+    api.aiProviderStatus().then(setProviderInfo).catch(() => {});
+    if (tab === "memory") api.aiListMemory().then(setMemory).catch(() => {});
+    if (tab === "usage") api.aiGetUsage().then(setUsage).catch(() => {});
+    if (tab === "audit") api.aiListAudit().then((r) => setAudit(r.results || [])).catch(() => {});
   };
   useEffect(() => { refresh(); }, [tab]);
 
@@ -6964,7 +6964,7 @@ function AISettingsScreen({ T, onBack }) {
 /* ---------------- Tasks ---------------- */
 function TasksScreen({ T, onBack }) {
   const [tasks, setTasks] = useState([]);
-  const refresh = () => api.aiListTasks().then(setTasks);
+  const refresh = () => api.aiListTasks().then(setTasks).catch(() => {});
   useEffect(() => {
     refresh();
     return subscribeCollection(["tasks"], () => refresh());
@@ -7000,7 +7000,7 @@ function TasksScreen({ T, onBack }) {
 function NotesScreen({ T, onBack }) {
   const [notes, setNotes] = useState([]);
   const [q, setQ] = useState("");
-  const refresh = () => api.aiListNotes(q).then(setNotes);
+  const refresh = () => api.aiListNotes(q).then(setNotes).catch(() => {});
   useEffect(() => { const t = setTimeout(refresh, 250); return () => clearTimeout(t); }, [q]);
   useEffect(() => subscribeCollection(["notes"], () => refresh()), [q]);
 
@@ -7271,7 +7271,7 @@ export default function App() {
     api.appLockStatus().then((status) => {
       setAppLock(status);
       if (status.enabled) setLocked(true);
-    });
+    }).catch(() => {});
   }, [me]);
 
   // V4: lock immediately when the tab/app goes to background.
