@@ -101,8 +101,14 @@ export function connectSocket() {
     },
   });
 
+  const onTransportUpgrade = (t) => {
+    updateConnState({ transport: t.name });
+  };
+  let boundEngine = null;
+
   socket.on("connect", () => {
-    const transport = socket.io?.engine?.transport?.name || "websocket";
+    const engine = socket.io?.engine;
+    const transport = engine?.transport?.name || "websocket";
     updateConnState({
       status: "connected",
       lastConnectedAt: Date.now(),
@@ -110,9 +116,11 @@ export function connectSocket() {
       transport,
     });
     startLatencyProbe();
-    socket.io?.engine?.on?.("upgrade", (t) => {
-      updateConnState({ transport: t.name });
-    });
+    if (engine && engine !== boundEngine) {
+      boundEngine?.off?.("upgrade", onTransportUpgrade);
+      engine.on?.("upgrade", onTransportUpgrade);
+      boundEngine = engine;
+    }
   });
 
   socket.on("disconnect", (reason) => {

@@ -206,6 +206,8 @@ export class CallManager {
     this.peers.clear();
     this.pendingIce.clear();
     this.effectsProcessor?.stop();
+    this.effectsProcessor = null;
+    this.effectsStream = null;
     this.localStream?.getTracks().forEach((t) => t.stop());
     this.screenStream?.getTracks().forEach((t) => t.stop());
     this.socket.emit("call:end", { callId: this.callId });

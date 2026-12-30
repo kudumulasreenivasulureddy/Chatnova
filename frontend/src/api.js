@@ -25,7 +25,6 @@ export function setServerOrigin(url) {
   else localStorage.removeItem("pc_server_url");
 }
 const getBase = () => `${getServerOrigin()}/api`;
-const BASE = getBase();
 
 export function safeRandomUUID() {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {

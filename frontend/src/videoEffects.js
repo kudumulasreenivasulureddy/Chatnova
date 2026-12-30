@@ -128,9 +128,16 @@ export class VideoEffectsProcessor {
 
   _loop() {
     if (!this._running) return;
-    this._renderFrame().finally(() => {
-      this._rafId = requestAnimationFrame(() => this._loop());
-    });
+    this._renderFrame()
+      .catch((err) => {
+        console.warn("[VideoEffects] frame render error:", err?.message || err);
+        this._running = false;
+      })
+      .finally(() => {
+        if (this._running) {
+          this._rafId = requestAnimationFrame(() => this._loop());
+        }
+      });
   }
 
   async _renderFrame() {

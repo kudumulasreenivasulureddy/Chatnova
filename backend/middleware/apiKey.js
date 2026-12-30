@@ -8,7 +8,9 @@ export async function requireApiKey(req,res,next){
   const original=res.status.bind(res); let status=200; res.status=(code)=>{status=code; return original(code)};
   const originalSend = res.send.bind(res);
   res.send = (body) => { status = res.statusCode || status; return originalSend(body); };
-  if (!crypto.timingSafeEqual(Buffer.from(auth.key.keyHash, 'hex'), Buffer.from(crypto.createHash('sha256').update(raw).digest('hex')))) return res.status(401).json({error:'Invalid API key'});
+  const storedKeyHash = Buffer.from(String(auth.key.keyHash || ''), 'hex');
+  const suppliedKeyHash = Buffer.from(crypto.createHash('sha256').update(raw).digest('hex'), 'hex');
+  if (storedKeyHash.length !== suppliedKeyHash.length || !crypto.timingSafeEqual(storedKeyHash, suppliedKeyHash)) return res.status(401).json({error:'Invalid API key'});
   res.on('finish',()=>recordApiUsage(auth.app.id,req.path,status<400).catch(()=>{})); next();
 }
 export function requireApiScope(scope){ return (req,res,next)=> req.apiScopes?.has(scope) ? next() : res.status(403).json({error:`Scope required: ${scope}`}); }

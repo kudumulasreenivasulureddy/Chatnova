@@ -96,8 +96,14 @@ async function sendOtpViaFirebase(phone, recaptchaContainerId = "cn-recaptcha-co
   const cleanPhone = normalizePhone10(phone);
   const e164 = `+91${cleanPhone}`;
 
+  const container = document.getElementById(recaptchaContainerId);
+  if (recaptchaVerifier && recaptchaVerifier._chatnovaContainer !== container) {
+    try { recaptchaVerifier.clear?.(); } catch {}
+    recaptchaVerifier = null;
+  }
   if (!recaptchaVerifier) {
     recaptchaVerifier = new mod.RecaptchaVerifier(auth, recaptchaContainerId, { size: "invisible" });
+    recaptchaVerifier._chatnovaContainer = container;
   }
   pendingConfirmation = await mod.signInWithPhoneNumber(auth, e164, recaptchaVerifier);
   return {

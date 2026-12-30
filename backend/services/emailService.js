@@ -45,12 +45,13 @@ function buildOtpHtml(otp) {
 }
 
 async function sendViaBrevo(toEmail, subject, text, html) {
-  const apiKey = process.env.EMAIL_API_KEY;
-  const fromEmail = process.env.EMAIL_FROM;
-  const fromName = process.env.EMAIL_FROM_NAME || "Chatnova";
+  const apiKey = String(process.env.EMAIL_API_KEY || "").trim();
+  const fromEmail = String(process.env.EMAIL_FROM || "").trim();
+  const fromName = String(process.env.EMAIL_FROM_NAME || "Chatnova").trim();
   const res = await fetch("https://api.brevo.com/v3/smtp/email", {
     method: "POST",
     headers: { "api-key": apiKey, "Content-Type": "application/json", accept: "application/json" },
+    signal: AbortSignal.timeout(15000),
     body: JSON.stringify({
       sender: { name: fromName, email: fromEmail },
       to: [{ email: toEmail }],
@@ -65,12 +66,13 @@ async function sendViaBrevo(toEmail, subject, text, html) {
 }
 
 async function sendViaResend(toEmail, subject, text, html) {
-  const apiKey = process.env.EMAIL_API_KEY;
-  const fromEmail = process.env.EMAIL_FROM;
-  const fromName = process.env.EMAIL_FROM_NAME || "Chatnova";
+  const apiKey = String(process.env.EMAIL_API_KEY || "").trim();
+  const fromEmail = String(process.env.EMAIL_FROM || "").trim();
+  const fromName = String(process.env.EMAIL_FROM_NAME || "Chatnova").trim();
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+    signal: AbortSignal.timeout(15000),
     body: JSON.stringify({
       from: fromEmail.includes("<") ? fromEmail : `${fromName} <${fromEmail}>`,
       to: [toEmail],
@@ -85,7 +87,7 @@ async function sendViaResend(toEmail, subject, text, html) {
 }
 
 async function sendViaWebhook(toEmail, subject, text, html, otp) {
-  const url = process.env.EMAIL_WEBHOOK_URL;
+  const url = String(process.env.EMAIL_WEBHOOK_URL || "").trim();
   const apiKey = String(process.env.EMAIL_API_KEY || "").trim();
   const headers = { "Content-Type": "application/json" };
   if (apiKey) {
@@ -95,6 +97,7 @@ async function sendViaWebhook(toEmail, subject, text, html, otp) {
   const res = await fetch(url, {
     method: "POST",
     headers,
+    signal: AbortSignal.timeout(15000),
     body: JSON.stringify({ to: toEmail, subject, text, html, otp: String(otp) }),
   });
   const data = await res.json().catch(() => ({}));

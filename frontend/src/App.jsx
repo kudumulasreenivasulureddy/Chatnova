@@ -1093,29 +1093,40 @@ function LoginScreen({ T, onLoggedIn }) {
 
         {tab === "email" && (
           <div>
-            {emailOtpConfigured && (
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginBottom: 10 }}>
-                {[
-                  { id: "otp", label: "Email OTP" },
-                  { id: "password", label: "Password" },
-                ].map((m) => (
-                  <button
-                    key={m.id}
-                    onClick={() => { setEmailMode(m.id); setEmailOtpStep("enter"); setError(""); }}
-                    style={{
-                      padding: "7px 8px", borderRadius: 9, fontSize: 12, fontWeight: 700,
-                      border: `1px solid ${emailMode === m.id ? green : T.border}`,
-                      background: emailMode === m.id ? "rgba(0,168,132,0.12)" : T.bg,
-                      color: emailMode === m.id ? green : T.textMuted,
-                    }}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-            )}
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginBottom: 10 }}>
+              {[
+                { id: "otp", label: "Email OTP" },
+                { id: "password", label: "Password" },
+              ].map((m) => (
+                <button
+                  key={m.id}
+                  onClick={() => { setEmailMode(m.id); setEmailOtpStep("enter"); setError(""); }}
+                  style={{
+                    padding: "7px 8px", borderRadius: 9, fontSize: 12, fontWeight: 700,
+                    border: `1px solid ${emailMode === m.id ? green : T.border}`,
+                    background: emailMode === m.id ? "rgba(0,168,132,0.12)" : T.bg,
+                    color: emailMode === m.id ? green : T.textMuted,
+                  }}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
 
-            {emailOtpConfigured && emailMode === "otp" ? (
+            {emailMode === "otp" && !emailOtpConfigured ? (
+              <div style={{ padding: "12px 13px", borderRadius: 12, background: T.bg, border: `1px solid ${T.border}`, fontSize: 12.5, color: T.textMuted, lineHeight: 1.5 }}>
+                <p style={{ margin: "0 0 6px", fontWeight: 700, color: T.text }}>Real-time Email OTP isn't active on the server yet</p>
+                <p style={{ margin: "0 0 10px" }}>
+                  To send real 6-digit OTP emails, set <code>EMAIL_PROVIDER</code> (<code>brevo</code> or <code>resend</code>), <code>EMAIL_API_KEY</code>, and <code>EMAIL_FROM</code> on the Render server.
+                </p>
+                <button
+                  onClick={() => { setEmailMode("password"); setError(""); }}
+                  style={{ width: "100%", borderRadius: 10, padding: "9px 12px", fontWeight: 700, fontSize: 13, background: brandGradient, color: "#fff" }}
+                >
+                  Use Email &amp; Password instead
+                </button>
+              </div>
+            ) : emailOtpConfigured && emailMode === "otp" ? (
               emailOtpStep === "enter" ? (
                 <>
                   <input
@@ -1606,7 +1617,10 @@ function ContactsScreen({ T, presence, onBack, onOpenChat, onNotify }) {
     finally { setBusy(false); }
   };
 
-  const remove = async (contactId) => { await api.deleteContact(contactId); refresh(); };
+  const remove = async (contactId) => {
+    try { await api.deleteContact(contactId); refresh(); }
+    catch (e) { setError(e?.message || "Could not remove contact"); }
+  };
 
   const startChat = async (contactId) => {
     try { const { chatId } = await api.startContactChat(contactId); const chat = await api.getChat(chatId); onOpenChat(chat); }
@@ -1859,11 +1873,12 @@ function StatusViewerScreen({ T, userId, isMine, onBack, onDeleted }) {
 
   useEffect(() => {
     const load = isMine ? api.myStatuses() : api.listStatuses().then((all) => {
-      const u = all.find((x) => x.userId === userId);
+      const list = Array.isArray(all) ? all : [];
+      const u = list.find((x) => x.userId === userId);
       setMeta(u ? { name: u.name, avatarColor: u.avatarColor, avatarUrl: u.avatarUrl } : null);
-      return u ? u.statuses : [];
+      return Array.isArray(u?.statuses) ? u.statuses : [];
     });
-    load.then(setItems);
+    load.then((res) => setItems(Array.isArray(res) ? res : [])).catch(() => setItems([]));
   }, [userId, isMine]);
 
   const current = items[index];
@@ -1889,10 +1904,13 @@ function StatusViewerScreen({ T, userId, isMine, onBack, onDeleted }) {
   const loadViewers = () => current && api.statusViewers(current.id).then(setViewers).catch(() => {});
 
   const remove = async () => {
-    await api.deleteStatus(current.id);
-    if (onDeleted) onDeleted();
-    if (items.length <= 1) onBack();
-    else setItems((p) => p.filter((x) => x.id !== current.id));
+    if (!current) return;
+    try {
+      await api.deleteStatus(current.id);
+      if (onDeleted) onDeleted();
+      if (items.length <= 1) onBack();
+      else setItems((p) => p.filter((x) => x.id !== current.id));
+    } catch {}
   };
 
   if (!current) {
@@ -2078,7 +2096,10 @@ function HomeScreen({ T, dark, setDark, unreadAlerts = 0, presence, connState, m
     setChats((prev) => prev.map((c) => (c.id === activeChatId && c.unread > 0 ? { ...c, unread: 0 } : c)));
   }, [activeChatId]);
 
-  const hideChat = async (chatId) => { await api.hideChat(chatId); setMenuFor(null); refresh(); };
+  const hideChat = async (chatId) => {
+    try { await api.hideChat(chatId); setMenuFor(null); refresh(); }
+    catch {}
+  };
 
   useEffect(() => {
     const q = query.trim();
@@ -2293,16 +2314,19 @@ function ProfileScreen({ T, dark, setDark, me, setMe, onBack, onLogout, onOpenDe
   }, [username]);
 
   const save = async () => {
-    const updated = await api.updateMe({ name, status, username: username.trim().toLowerCase() });
-    setMe(updated);
-    setSaved(true);
-    setTimeout(() => setSaved(false), 1500);
+    try {
+      const updated = await api.updateMe({ name, status, username: username.trim().toLowerCase() });
+      setMe(updated);
+      setSaved(true);
+      setTimeout(() => setSaved(false), 1500);
+    } catch (e) { setPhotoError(e?.message || "Could not save profile"); }
   };
 
   const deleteAccount = async () => {
     if (deleteConfirmText.trim().toUpperCase() !== "DELETE") return;
     setDeleteBusy(true);
     try { await api.deleteAccount(); onLogout(); }
+    catch (e) { setPhotoError(e?.message || "Could not delete account"); }
     finally { setDeleteBusy(false); }
   };
 
@@ -2620,8 +2644,8 @@ function AppLockSetupScreen({ T, onBack }) {
     catch { setError("Incorrect PIN"); }
   };
   const changeAutoLock = async (minutes) => {
-    await api.appLockAutoLock(minutes);
-    refresh();
+    try { await api.appLockAutoLock(minutes); refresh(); }
+    catch (e) { setError(e?.message || "Could not update auto-lock"); }
   };
   const registerPasskey = async () => {
     setError("");
@@ -2705,10 +2729,15 @@ function HiddenChatsScreen({ T, onBack, onOpenChat }) {
 
   const verify = async () => {
     setError("");
-    const r = await api.appLockVerify(pin);
-    if (r.valid) { setAuthed(true); load(); } else { setError("Incorrect PIN"); setPin(""); }
+    try {
+      const r = await api.appLockVerify(pin);
+      if (r.valid) { setAuthed(true); load(); } else { setError("Incorrect PIN"); setPin(""); }
+    } catch (e) { setError(e?.message || "Verification failed"); }
   };
-  const unhide = async (chatId) => { await api.unhideChat(chatId); load(); };
+  const unhide = async (chatId) => {
+    try { await api.unhideChat(chatId); load(); }
+    catch (e) { setError(e?.message || "Could not unhide chat"); }
+  };
 
   if (!authed) {
     return (
@@ -2753,8 +2782,10 @@ function PrivacyControlsScreen({ T, onBack }) {
   useEffect(() => { api.getPrivacySettings().then(setSettings).catch(() => {}); }, []);
 
   const update = async (field, value) => {
+    const prev = settings;
     setSettings((s) => ({ ...s, [field]: value }));
-    await api.updatePrivacySettings({ [field]: value });
+    try { await api.updatePrivacySettings({ [field]: value }); }
+    catch { setSettings(prev); }
   };
 
   const FIELDS = [
@@ -2802,7 +2833,10 @@ function BlockedUsersScreen({ T, onBack }) {
   const [blocked, setBlocked] = useState([]);
   const refresh = () => api.listBlocked().then(setBlocked).catch(() => {});
   useEffect(refresh, []);
-  const unblock = async (userId) => { await api.unblockUser(userId); refresh(); };
+  const unblock = async (userId) => {
+    try { await api.unblockUser(userId); refresh(); }
+    catch {}
+  };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
@@ -2844,10 +2878,12 @@ function CreateGroupScreen({ T, onBack, onCreated }) {
 
   const create = async () => {
     if (!name.trim() || selected.length === 0) return;
-    setBusy(true);
-    const group = await api.createGroup(name.trim(), selected, isSecret);
-    setBusy(false);
-    onCreated(group);
+    setBusy(true); setJoinError("");
+    try {
+      const group = await api.createGroup(name.trim(), selected, isSecret);
+      onCreated(group);
+    } catch (e) { setJoinError(e?.message || "Could not create group"); }
+    finally { setBusy(false); }
   };
 
   const joinViaCode = async () => {
@@ -3100,24 +3136,33 @@ function SecurityMenu({ T, chat, onClose, isBlocked, setIsBlocked }) {
 
   const applyDisappearing = async (p) => {
     setPreset(p);
-    await api.setDisappearing(chat.id, p);
-    setMsg(p === "off" ? "Disappearing messages turned off" : `Messages now disappear after ${p}`);
+    try {
+      await api.setDisappearing(chat.id, p);
+      setMsg(p === "off" ? "Disappearing messages turned off" : `Messages now disappear after ${p}`);
+    } catch (e) { setMsg(e?.message || "Could not update disappearing messages"); }
     setTimeout(() => setMsg(""), 2000);
   };
 
   const toggleBlock = async () => {
     if (!chat.otherUser) return;
-    if (isBlocked) await api.unblockUser(chat.otherUser.id);
-    else await api.blockUser(chat.otherUser.id);
-    setIsBlocked((v) => !v);
+    try {
+      if (isBlocked) await api.unblockUser(chat.otherUser.id);
+      else await api.blockUser(chat.otherUser.id);
+      setIsBlocked((v) => !v);
+    } catch (e) {
+      setMsg(e?.message || "Could not update block status");
+      setTimeout(() => setMsg(""), 2000);
+    }
   };
 
   const submitReport = async () => {
     const targetType = chat.type === "group" ? "group" : "user";
     const targetId = chat.type === "group" ? chat.id : chat.otherUser?.id;
-    await api.reportContent(targetType, targetId, reportReason || "Not specified");
-    setReportOpen(false); setReportReason("");
-    setMsg("Reported — our team will review this.");
+    try {
+      await api.reportContent(targetType, targetId, reportReason || "Not specified");
+      setReportOpen(false); setReportReason("");
+      setMsg("Reported — our team will review this.");
+    } catch (e) { setMsg(e?.message || "Could not submit report"); }
     setTimeout(() => setMsg(""), 2500);
   };
 
@@ -3158,7 +3203,21 @@ function SecurityMenu({ T, chat, onClose, isBlocked, setIsBlocked }) {
 
 /* ---------------- Chat ---------------- */
 function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModal, onBack, onStartCall, onNotify }) {
-  const [messages, setMessages] = useState([]);
+  const msgCacheKey = `cn_msgs_${chat.id}`;
+  const [messages, setMessages] = useState(() => {
+    if (chat.isSecret) return [];
+    try {
+      const cached = JSON.parse(sessionStorage.getItem(msgCacheKey) || "[]");
+      return Array.isArray(cached) ? cached : [];
+    } catch { return []; }
+  });
+  const [loadingMessages, setLoadingMessages] = useState(() => {
+    if (chat.isSecret) return true;
+    try {
+      const cached = JSON.parse(sessionStorage.getItem(msgCacheKey) || "[]");
+      return !(Array.isArray(cached) && cached.length > 0);
+    } catch { return true; }
+  });
   const [text, setText] = useState(() => localStorage.getItem(`pc_draft_${chat.id}`) || "");
   const [detail, setDetail] = useState(null);
   const [typingUsers, setTypingUsers] = useState(new Set());
@@ -3254,10 +3313,11 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
           const merged = decoded.reduce((acc, m) => mergeMessage(acc, m), base);
           return merged.sort((a, b) => (a.time || 0) - (b.time || 0));
         });
+        setLoadingMessages(false);
       }
       lastSyncRef.current = Date.now();
     }
-    setupAndLoad().catch(() => {});
+    setupAndLoad().catch(() => { if (!cancelled) setLoadingMessages(false); });
 
     api.getChat(chat.id).then(setDetail).catch(() => {});
     refreshScheduled();
@@ -3345,6 +3405,23 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
     };
   }, [chat.id]);
 
+  useEffect(() => {
+    if (chat.isSecret || loadingMessages) return;
+    try {
+      const persisted = messages.filter((m) => !m.pending && m.chatId === chat.id).slice(-60);
+      sessionStorage.setItem(msgCacheKey, JSON.stringify(persisted));
+    } catch {}
+  }, [messages, chat.id, chat.isSecret, loadingMessages, msgCacheKey]);
+
+  const toggleComposerPanel = useCallback((panel) => {
+    setEmojiOpen((v) => (panel === "emoji" ? !v : false));
+    setStickerOpen((v) => (panel === "sticker" ? !v : false));
+    setPollOpen((v) => (panel === "poll" ? !v : false));
+    setLocationPickerOpen((v) => (panel === "location" ? !v : false));
+    setScheduleOpen((v) => (panel === "schedule" ? !v : false));
+    setAttachMenuOpen((v) => (panel === "attach" ? !v : false));
+  }, []);
+
   useEffect(() => { scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" }); }, [messages.length]);
 
   useEffect(() => {
@@ -3379,7 +3456,13 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
         onNotify?.({ title: "Encryption pending", body: "Still exchanging keys for this Secret Chat. Try again in a moment.", tone: "warn" });
         return;
       }
-      const cipher = await encryptForChat(chat.id, payload.text, theirPublicKeyRef.current);
+      let cipher;
+      try {
+        cipher = await encryptForChat(chat.id, payload.text, theirPublicKeyRef.current);
+      } catch (e) {
+        onNotify?.({ title: "Encryption failed", body: e?.message || "Could not encrypt message.", tone: "error" });
+        return;
+      }
       outgoing = { ...payload, text: "", cipher };
       localEcho = payload;
     }
@@ -3507,6 +3590,7 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
         setStickerOpen(false);
         setPollOpen(false);
         setLocationPickerOpen(false);
+        setScheduleOpen(false);
         setLightboxImage(null);
         setMoreMenuOpen(false);
         setAttachMenuOpen(false);
@@ -3844,7 +3928,9 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
             <span className="cn-date-pill" style={{ background: T.card, color: T.textMuted }}>
               {chatSearchQuery.trim()
                 ? `No messages match "${chatSearchQuery.trim()}"`
-                : (chat.isSecret ? "Messages are end-to-end encrypted 🔒" : "No messages yet — say hello!")}
+                : loadingMessages
+                  ? "Loading messages…"
+                  : (chat.isSecret ? "Messages are end-to-end encrypted 🔒" : "No messages yet — say hello!")}
             </span>
           </div>
         ) : (
@@ -4005,9 +4091,13 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
 
       {pollOpen && (
         <PollComposer T={T} onCancel={() => setPollOpen(false)} onSend={async (question, options) => {
-          const msg = await api.sendPoll(chat.id, question, options);
-          setMessages((p) => (p.some((m) => m.id === msg.id) ? p : [...p, msg]));
-          setPollOpen(false);
+          try {
+            const msg = await api.sendPoll(chat.id, question, options);
+            setMessages((p) => (p.some((m) => m.id === msg.id) ? p : [...p, msg]));
+            setPollOpen(false);
+          } catch (e) {
+            onNotify?.({ title: "Poll failed", body: e?.message || "Could not send poll", tone: "error" });
+          }
         }} />
       )}
 
@@ -4046,16 +4136,16 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
             <button className="cn-popover-item" disabled={uploadingFile} onClick={() => { setAttachMenuOpen(false); fileInputRef.current?.click(); }}>
               <Paperclip size={16} color={green} /> {uploadingFile ? "Uploading…" : "Attach File / Photo"}
             </button>
-            <button className="cn-popover-item" onClick={() => { setAttachMenuOpen(false); setEmojiOpen(false); setStickerOpen((v) => !v); }}>
+            <button className="cn-popover-item" onClick={() => toggleComposerPanel("sticker")}>
               <Sticker size={16} color="#D97706" /> Stickers
             </button>
-            <button className="cn-popover-item" onClick={() => { setAttachMenuOpen(false); setPollOpen((v) => !v); }}>
+            <button className="cn-popover-item" onClick={() => toggleComposerPanel("poll")}>
               <BarChart3 size={16} color={violet} /> Create Poll
             </button>
-            <button className="cn-popover-item" onClick={() => { setAttachMenuOpen(false); setLocationPickerOpen((v) => !v); }}>
+            <button className="cn-popover-item" onClick={() => toggleComposerPanel("location")}>
               <MapPin size={16} color="#EF4444" /> Share Location
             </button>
-            <button className="cn-popover-item" onClick={() => { setAttachMenuOpen(false); setScheduleOpen((v) => !v); }}>
+            <button className="cn-popover-item" onClick={() => toggleComposerPanel("schedule")}>
               <Clock size={16} color="#0284C7" /> Schedule Message
             </button>
           </div>
@@ -4081,17 +4171,17 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
       )}
 
       <div className="cn-composer" style={{ display: "flex", alignItems: "center", gap: 6, padding: "10px 12px", borderTop: `1px solid ${T.border}`, background: T.card, position: "relative" }}>
-        <button className="cn-icon-btn" title="Emoji" onClick={() => { setAttachMenuOpen(false); setStickerOpen(false); setEmojiOpen((v) => !v); }}>
+        <button className="cn-icon-btn" title="Emoji" onClick={() => toggleComposerPanel("emoji")}>
           <Smile size={20} color={emojiOpen ? green : T.textMuted} />
         </button>
-        <button className="cn-icon-btn" title="Attach or more" onClick={() => { setEmojiOpen(false); setAttachMenuOpen((v) => !v); }}>
+        <button className="cn-icon-btn" title="Attach or more" onClick={() => toggleComposerPanel("attach")}>
           {uploadingFile
             ? <Loader2 size={19} color={green} className="cn-live-dot" />
             : <Plus size={21} color={attachMenuOpen ? green : T.textMuted} style={{ transform: attachMenuOpen ? "rotate(45deg)" : "none", transition: "transform .15s" }} />}
         </button>
         <input ref={fileInputRef} type="file" hidden onChange={handleFile} />
         <div className="cn-input-focus" style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", background: T.bg, border: `1px solid transparent`, borderRadius: 22, padding: "10px 16px" }}>
-          <input value={text} onChange={(e) => handleTyping(e.target.value)} onKeyDown={(e) => e.key === "Enter" && sendText()}
+          <input value={text} onFocus={() => { toggleComposerPanel(null); setTimeout(() => scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight }), 220); }} onChange={(e) => handleTyping(e.target.value)} onKeyDown={(e) => e.key === "Enter" && sendText()}
             placeholder="Type a message…" style={{ border: "none", outline: "none", background: "transparent", flex: 1, minWidth: 0, fontSize: 14.5, color: T.text }} />
         </div>
         {text ? (
@@ -4466,15 +4556,17 @@ function AIToolsPanel({ T, chat, onClose, onUseText }) {
   };
   const runTranslate = async () => {
     setLoading(true);
-    try { setTranslation(await api.aiTranslateChat(chat.id, targetLang)); } finally { setLoading(false); }
+    try { setTranslation(await api.aiTranslateChat(chat.id, targetLang)); } catch {} finally { setLoading(false); }
   };
   const runDetectReminders = async () => {
     setLoading(true);
-    try { setReminderCandidates(await api.aiDetectReminders(chat.id)); } finally { setLoading(false); }
+    try { setReminderCandidates(await api.aiDetectReminders(chat.id)); } catch {} finally { setLoading(false); }
   };
   const confirmReminder = async (c) => {
-    await api.aiCreateReminder({ chatId: c.chatId, messageId: c.messageId, type: c.type, title: c.title, date: c.suggestedDate });
-    setReminderCandidates((prev) => prev.filter((x) => x.messageId !== c.messageId));
+    try {
+      await api.aiCreateReminder({ chatId: c.chatId, messageId: c.messageId, type: c.type, title: c.title, date: c.suggestedDate });
+      setReminderCandidates((prev) => prev.filter((x) => x.messageId !== c.messageId));
+    } catch {}
   };
 
   const tabs = [
@@ -4912,10 +5004,12 @@ function VoiceAssistantModal({ T, onClose, onOpenChat, onStartCall }) {
 
   const runCommand = async () => {
     if (!transcript.trim()) return;
-    const r = await api.aiVoiceCommand(transcript.trim());
-    setResult(r);
-    if (r.intent === "open_chat" && r.success) setTimeout(() => { onOpenChat(r.chatId); onClose(); }, 800);
-    if (r.intent === "start_call" && r.success) setTimeout(() => { onStartCall(r.chatId, r.callType); onClose(); }, 800);
+    try {
+      const r = await api.aiVoiceCommand(transcript.trim());
+      setResult(r);
+      if (r.intent === "open_chat" && r.success) setTimeout(() => { onOpenChat(r.chatId); onClose(); }, 800);
+      if (r.intent === "start_call" && r.success) setTimeout(() => { onStartCall(r.chatId, r.callType); onClose(); }, 800);
+    } catch (e) { setResult({ message: e?.message || "Voice command failed" }); }
   };
 
   return (
@@ -4950,7 +5044,7 @@ function VoiceAssistantModal({ T, onClose, onOpenChat, onStartCall }) {
               <p style={{ color: "#fff", fontSize: 12.5, margin: 0 }}>{result.message}</p>
               {result.intent === "create_reminder" && result.draft && (
                 <button
-                  onClick={async () => { await api.aiCreateReminder({ title: result.draft.title, date: result.draft.suggestedDate, type: "general" }); onClose(); }}
+                  onClick={async () => { try { await api.aiCreateReminder({ title: result.draft.title, date: result.draft.suggestedDate, type: "general" }); onClose(); } catch {} }}
                   style={{ marginTop: 8, background: brandGradient, color: "#fff", fontWeight: 700, fontSize: 11.5, borderRadius: 8, padding: "6px 12px" }}
                 >
                   Confirm reminder
@@ -5094,8 +5188,8 @@ function DeviceManagerScreen({ T, onBack }) {
     return () => { cancelled = true; cancelAnimationFrame(raf); };
   }, [scanning, approveLink]);
 
-  const revoke = async (id) => { await api.revokeDevice(id); refresh(); };
-  const logoutOthers = async () => { await api.logoutOtherDevices(myDeviceId); refresh(); };
+  const revoke = async (id) => { try { await api.revokeDevice(id); refresh(); } catch {} };
+  const logoutOthers = async () => { try { await api.logoutOtherDevices(myDeviceId); refresh(); } catch {} };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
@@ -5181,8 +5275,16 @@ function BackupScreen({ T, onBack }) {
     api.backupStatus().then((s) => setProvider(s.provider)).catch(() => {});
   }, []);
 
-  const create = async () => { setBusy(true); await api.createBackup(); await refresh(); setBusy(false); };
-  const restore = async (id) => { const data = await api.restoreBackup(id); setRestoreResult(data); };
+  const create = async () => {
+    setBusy(true);
+    try { await api.createBackup(); await refresh(); }
+    catch {}
+    finally { setBusy(false); }
+  };
+  const restore = async (id) => {
+    try { const data = await api.restoreBackup(id); setRestoreResult(data); }
+    catch {}
+  };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
@@ -5410,7 +5512,7 @@ function AIRemindersTab({ T }) {
   const [reminders, setReminders] = useState([]);
   const refresh = () => api.aiListReminders().then(setReminders).catch(() => {});
   useEffect(() => { refresh(); }, []);
-  const dismiss = async (id) => { await api.aiDismissReminder(id); refresh(); };
+  const dismiss = async (id) => { try { await api.aiDismissReminder(id); refresh(); } catch {} };
 
   return (
     <div style={{ padding: 14, height: "100%", overflowY: "auto" }}>
@@ -5446,15 +5548,17 @@ function CommunitiesScreen({ T, onBack, onOpenCommunity }) {
 
   useEffect(() => {
     if (tab !== "discover" || !query.trim()) { setResults(null); return; }
-    const t = setTimeout(() => api.searchCommunitiesApi(query.trim()).then((r) => setResults(r.results)), 250);
+    const t = setTimeout(() => api.searchCommunitiesApi(query.trim()).then((r) => setResults(r?.results || [])).catch(() => setResults([])), 250);
     return () => clearTimeout(t);
   }, [query, tab]);
 
   const create = async () => {
     if (!name.trim()) return;
-    const c = await api.createCommunity({ name: name.trim(), isPublic: true });
-    setName(""); setCreating(false); refresh();
-    onOpenCommunity(c.id);
+    try {
+      const c = await api.createCommunity({ name: name.trim(), isPublic: true });
+      setName(""); setCreating(false); refresh();
+      onOpenCommunity(c.id);
+    } catch {}
   };
 
   return (
@@ -5518,13 +5622,13 @@ function CommunityDetailScreen({ T, communityId, me, onBack, onOpenGroup }) {
   const isAdmin = c.myRole === "owner" || c.myRole === "admin";
   const isMember = !!c.myRole;
 
-  const join = async () => { await api.joinCommunity(communityId); refresh(); };
-  const leave = async () => { await api.leaveCommunity(communityId); onBack(); };
-  const approve = async (uid) => { await api.approveJoinRequest(communityId, uid); refresh(); };
-  const toggleAdmin = async (uid, makeAdmin) => { await api.setCommunityAdmin(communityId, uid, makeAdmin); refresh(); };
-  const remove = async (uid) => { await api.removeCommunityMember(communityId, uid); refresh(); };
-  const ban = async (uid) => { await api.banCommunityMember(communityId, uid); refresh(); };
-  const mute = async () => { await api.muteCommunity(communityId); refresh(); };
+  const join = async () => { try { await api.joinCommunity(communityId); refresh(); } catch {} };
+  const leave = async () => { try { await api.leaveCommunity(communityId); onBack(); } catch {} };
+  const approve = async (uid) => { try { await api.approveJoinRequest(communityId, uid); refresh(); } catch {} };
+  const toggleAdmin = async (uid, makeAdmin) => { try { await api.setCommunityAdmin(communityId, uid, makeAdmin); refresh(); } catch {} };
+  const remove = async (uid) => { try { await api.removeCommunityMember(communityId, uid); refresh(); } catch {} };
+  const ban = async (uid) => { try { await api.banCommunityMember(communityId, uid); refresh(); } catch {} };
+  const mute = async () => { try { await api.muteCommunity(communityId); refresh(); } catch {} };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
@@ -5600,15 +5704,17 @@ function ChannelsScreen({ T, onBack, onOpenChannel }) {
   useEffect(() => { refresh(); }, []);
   useEffect(() => {
     if (tab !== "discover" || !query.trim()) { setResults(null); return; }
-    const t = setTimeout(() => api.searchChannelsApi(query.trim()).then((r) => setResults(r.results)), 250);
+    const t = setTimeout(() => api.searchChannelsApi(query.trim()).then((r) => setResults(r?.results || [])).catch(() => setResults([])), 250);
     return () => clearTimeout(t);
   }, [query, tab]);
 
   const create = async () => {
     if (!name.trim()) return;
-    const c = await api.createChannel({ name: name.trim(), isPublic: true });
-    setName(""); setCreating(false); refresh();
-    onOpenChannel(c.id);
+    try {
+      const c = await api.createChannel({ name: name.trim(), isPublic: true });
+      setName(""); setCreating(false); refresh();
+      onOpenChannel(c.id);
+    } catch {}
   };
 
   return (
@@ -5663,9 +5769,11 @@ function ChannelDetailScreen({ T, channelId, me, onBack }) {
   const [showAnalytics, setShowAnalytics] = useState(false);
 
   const refresh = async () => {
-    const detail = await api.getChannel(channelId);
-    setC(detail);
-    setPosts(await api.listChannelPosts(channelId));
+    try {
+      const detail = await api.getChannel(channelId);
+      setC(detail);
+      setPosts(await api.listChannelPosts(channelId));
+    } catch {}
   };
   useEffect(() => { refresh(); }, [channelId]);
 
@@ -5673,14 +5781,19 @@ function ChannelDetailScreen({ T, channelId, me, onBack }) {
   const isAdmin = c.myRole === "owner" || c.myRole === "admin";
   const isFollowing = !!c.myRole;
 
-  const toggleFollow = async () => { isFollowing ? await api.unfollowChannel(channelId) : await api.followChannel(channelId); refresh(); };
+  const toggleFollow = async () => {
+    try { isFollowing ? await api.unfollowChannel(channelId) : await api.followChannel(channelId); refresh(); }
+    catch {}
+  };
   const post = async () => {
     if (!text.trim()) return;
-    await api.createChannelPost(channelId, { kind: "text", text: text.trim() });
-    setText(""); setComposerOpen(false); refresh();
+    try {
+      await api.createChannelPost(channelId, { kind: "text", text: text.trim() });
+      setText(""); setComposerOpen(false); refresh();
+    } catch {}
   };
-  const react = async (postId) => { await api.reactToPost(postId, "❤️"); refresh(); };
-  const loadAnalytics = async () => { setAnalytics(await api.channelAnalytics(channelId)); setShowAnalytics(true); };
+  const react = async (postId) => { try { await api.reactToPost(postId, "❤️"); refresh(); } catch {} };
+  const loadAnalytics = async () => { try { setAnalytics(await api.channelAnalytics(channelId)); setShowAnalytics(true); } catch {} };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
@@ -5748,14 +5861,16 @@ function BusinessHubScreen({ T, onBack, onOpenDashboard, onOpenProfile }) {
   useEffect(() => { api.getMyBusiness().then(setMine).catch(() => {}); }, []);
   useEffect(() => {
     if (!query.trim()) { setResults(null); return; }
-    const t = setTimeout(() => api.searchBusinessesApi(query.trim()).then((r) => setResults(r.results)), 250);
+    const t = setTimeout(() => api.searchBusinessesApi(query.trim()).then((r) => setResults(r?.results || [])).catch(() => setResults([])), 250);
     return () => clearTimeout(t);
   }, [query]);
 
   const create = async () => {
     if (!name.trim()) return;
-    const b = await api.createBusiness({ name: name.trim(), category });
-    setMine(b); setCreating(false);
+    try {
+      const b = await api.createBusiness({ name: name.trim(), category });
+      setMine(b); setCreating(false);
+    } catch {}
   };
 
   return (
@@ -5826,8 +5941,10 @@ function BusinessProfileScreen({ T, businessId, onBack, onOpenChat }) {
   if (!b) return null;
 
   const contact = async () => {
-    const { chatId } = await api.startBusinessChat(businessId);
-    onOpenChat(chatId);
+    try {
+      const { chatId } = await api.startBusinessChat(businessId);
+      onOpenChat(chatId);
+    } catch {}
   };
 
   return (
@@ -5873,21 +5990,25 @@ function BusinessDashboardScreen({ T, businessId, onBack }) {
   const [newProduct, setNewProduct] = useState({ name: "", price: "", category: "" });
 
   const refresh = async () => {
-    const biz = await api.getBusiness(businessId); setB(biz);
-    setProducts((await api.listProducts(businessId)).results || []);
-    setConversations(await api.listConversations(businessId));
+    try {
+      const biz = await api.getBusiness(businessId); setB(biz);
+      setProducts((await api.listProducts(businessId))?.results || []);
+      setConversations(await api.listConversations(businessId));
+    } catch {}
   };
   useEffect(() => { refresh(); }, [businessId]);
   if (!b) return null;
 
   const addProduct = async () => {
     if (!newProduct.name || !newProduct.price) return;
-    await api.addProduct(businessId, { ...newProduct, price: Number(newProduct.price) });
-    setNewProduct({ name: "", price: "", category: "" });
-    refresh();
+    try {
+      await api.addProduct(businessId, { ...newProduct, price: Number(newProduct.price) });
+      setNewProduct({ name: "", price: "", category: "" });
+      refresh();
+    } catch {}
   };
-  const requestVerify = async () => { await api.requestVerification(businessId); refresh(); };
-  const setStatus = async (convId, status) => { await api.setConversationStatus(businessId, convId, status); refresh(); };
+  const requestVerify = async () => { try { await api.requestVerification(businessId); refresh(); } catch {} };
+  const setStatus = async (convId, status) => { try { await api.setConversationStatus(businessId, convId, status); refresh(); } catch {} };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
@@ -5905,8 +6026,8 @@ function BusinessDashboardScreen({ T, businessId, onBack }) {
         {tab === "profile" && (
           <>
             <p style={{ fontSize: 11, fontWeight: 700, color: T.textMuted, marginBottom: 6 }}>VERIFICATION</p>
-            <p style={{ fontSize: 12.5, color: T.text, marginBottom: 8, textTransform: "capitalize" }}>Status: {b.verification.status}</p>
-            {b.verification.status === "none" && <button onClick={requestVerify} style={{ fontSize: 11.5, fontWeight: 700, color: violet, marginBottom: 16 }}>Request verification</button>}
+            <p style={{ fontSize: 12.5, color: T.text, marginBottom: 8, textTransform: "capitalize" }}>Status: {b.verification?.status || "none"}</p>
+            {(b.verification?.status || "none") === "none" && <button onClick={requestVerify} style={{ fontSize: 11.5, fontWeight: 700, color: violet, marginBottom: 16 }}>Request verification</button>}
           </>
         )}
         {tab === "catalog" && (
@@ -5924,7 +6045,7 @@ function BusinessDashboardScreen({ T, businessId, onBack }) {
                   <p style={{ margin: 0, fontSize: 13, color: T.text }}>{p.name}</p>
                   <p style={{ margin: 0, fontSize: 11, color: green, fontWeight: 700 }}>₹{p.price}</p>
                 </div>
-                <button onClick={async () => { await api.deleteProduct(p.id); refresh(); }}><Trash2 size={14} color="#E0708A" /></button>
+                <button onClick={async () => { try { await api.deleteProduct(p.id); refresh(); } catch {} }}><Trash2 size={14} color="#E0708A" /></button>
               </div>
             ))}
           </>
@@ -5967,11 +6088,13 @@ function EventsScreen({ T, onBack }) {
 
   const create = async () => {
     if (!form.title.trim() || !form.date) return;
-    await api.createEvent(form);
-    setForm({ title: "", date: "", startTime: "", location: "", isOnline: false });
-    setCreating(false); refresh();
+    try {
+      await api.createEvent(form);
+      setForm({ title: "", date: "", startTime: "", location: "", isOnline: false });
+      setCreating(false); refresh();
+    } catch {}
   };
-  const rsvp = async (id, response) => { await api.rsvpEvent(id, response); refresh(); };
+  const rsvp = async (id, response) => { try { await api.rsvpEvent(id, response); refresh(); } catch {} };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
@@ -6030,7 +6153,7 @@ function NotificationsScreen({ T, onBack }) {
     const unsubDb = subscribeCollection(["notifications"], () => refresh());
     return () => { socket?.off("notification:new", onNotif); unsubDb(); };
   }, []);
-  const markAll = async () => { await api.markAllNotificationsRead(); refresh(); };
+  const markAll = async () => { try { await api.markAllNotificationsRead(); refresh(); } catch {} };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", background: T.card }}>
@@ -6041,7 +6164,7 @@ function NotificationsScreen({ T, onBack }) {
       </div>
       <div style={{ flex: 1, overflowY: "auto" }}>
         {list.map((n) => (
-          <button key={n.id} onClick={() => api.markNotificationRead(n.id).then(refresh)} style={{ width: "100%", display: "flex", gap: 10, padding: "12px 16px", borderBottom: `1px solid ${T.border}`, background: n.read ? "transparent" : (T.bg), textAlign: "left" }}>
+          <button key={n.id} onClick={() => api.markNotificationRead(n.id).then(refresh).catch(() => {})} style={{ width: "100%", display: "flex", gap: 10, padding: "12px 16px", borderBottom: `1px solid ${T.border}`, background: n.read ? "transparent" : (T.bg), textAlign: "left" }}>
             <div style={{ width: 8, height: 8, borderRadius: "50%", background: n.read ? "transparent" : green, marginTop: 5, flexShrink: 0 }} />
             <div style={{ flex: 1 }}>
               <p style={{ margin: 0, fontSize: 12.5, fontWeight: 700, color: T.text }}>{n.title}</p>
@@ -6064,7 +6187,7 @@ function GlobalSearchScreen({ T, onBack, onOpenCommunity, onOpenChannel, onOpenB
   const [r, setR] = useState(null);
   useEffect(() => {
     if (!q.trim()) { setR(null); return; }
-    const t = setTimeout(() => api.globalSearch(q.trim()).then(setR), 250);
+    const t = setTimeout(() => api.globalSearch(q.trim()).then(setR).catch(() => setR(null)), 250);
     return () => clearTimeout(t);
   }, [q]);
 
@@ -6326,16 +6449,20 @@ function ReceiveMoneyScreen({ T, onBack }) {
   const [note, setNote] = useState("");
 
   const loadPersonal = async () => {
-    const r = await api.getMyQR();
-    setQr(r);
-    setCanvasDataUrl(await QRCode.toDataURL(r.payload, { width: 220, margin: 1 }));
+    try {
+      const r = await api.getMyQR();
+      setQr(r);
+      setCanvasDataUrl(await QRCode.toDataURL(r.payload, { width: 220, margin: 1 }));
+    } catch {}
   };
   useEffect(() => { loadPersonal(); }, []);
 
   const generateWithAmount = async () => {
-    const r = await api.getRequestQR(amount || null, note);
-    setQr(r);
-    setCanvasDataUrl(await QRCode.toDataURL(r.payload, { width: 220, margin: 1 }));
+    try {
+      const r = await api.getRequestQR(amount || null, note);
+      setQr(r);
+      setCanvasDataUrl(await QRCode.toDataURL(r.payload, { width: 220, margin: 1 }));
+    } catch {}
   };
 
   return (
@@ -6487,9 +6614,9 @@ function TransactionDetailScreen({ T, transactionId, me, onBack }) {
   const canRefund = t.status === "successful" && t.receiverId === me.id;
   const doRefund = async () => {
     setRefunding(true);
-    await api.requestRefund(transactionId, { reason: "Requested by receiver" });
-    setRefunding(false);
-    refresh();
+    try { await api.requestRefund(transactionId, { reason: "Requested by receiver" }); refresh(); }
+    catch {}
+    finally { setRefunding(false); }
   };
 
   return (
@@ -6538,8 +6665,10 @@ function PaymentRequestsScreen({ T, onBack, onPayRequest }) {
 
   const create = async () => {
     if (!form.payerId || !form.amount) return;
-    await api.createPaymentRequest({ payerId: form.payerId, amount: Number(form.amount), note: form.note });
-    setForm({ payerId: "", amount: "", note: "" }); setCreating(false); refresh();
+    try {
+      await api.createPaymentRequest({ payerId: form.payerId, amount: Number(form.amount), note: form.note });
+      setForm({ payerId: "", amount: "", note: "" }); setCreating(false); refresh();
+    } catch {}
   };
 
   return (
@@ -6583,11 +6712,11 @@ function PaymentRequestsScreen({ T, onBack, onPayRequest }) {
             {r.status === "pending" && tab === "received" && (
               <div style={{ display: "flex", gap: 8 }}>
                 <button onClick={() => onPayRequest(r)} style={{ fontSize: 11, fontWeight: 700, padding: "5px 12px", borderRadius: 8, background: brandGradient, color: "#fff" }}>Pay</button>
-                <button onClick={async () => { await api.rejectPaymentRequest(r.id); refresh(); }} style={{ fontSize: 11, fontWeight: 700, padding: "5px 12px", borderRadius: 8, background: T.bg, color: "#E0708A" }}>Reject</button>
+                <button onClick={async () => { try { await api.rejectPaymentRequest(r.id); refresh(); } catch {} }} style={{ fontSize: 11, fontWeight: 700, padding: "5px 12px", borderRadius: 8, background: T.bg, color: "#E0708A" }}>Reject</button>
               </div>
             )}
             {r.status === "pending" && tab === "sent" && (
-              <button onClick={async () => { await api.cancelPaymentRequest(r.id); refresh(); }} style={{ fontSize: 11, fontWeight: 700, color: "#E0708A" }}>Cancel</button>
+              <button onClick={async () => { try { await api.cancelPaymentRequest(r.id); refresh(); } catch {} }} style={{ fontSize: 11, fontWeight: 700, color: "#E0708A" }}>Cancel</button>
             )}
           </div>
         ))}
@@ -6614,13 +6743,17 @@ function SplitBillScreen({ T, onBack }) {
 
   const create = async () => {
     if (!form.title.trim() || !form.totalAmount || form.participantUserIds.length === 0) return;
-    await api.createSplitBill({ title: form.title, totalAmount: Number(form.totalAmount), participantUserIds: form.participantUserIds, splitType: "equal" });
-    setForm({ title: "", totalAmount: "", participantUserIds: [] }); setCreating(false); refresh();
+    try {
+      await api.createSplitBill({ title: form.title, totalAmount: Number(form.totalAmount), participantUserIds: form.participantUserIds, splitType: "equal" });
+      setForm({ title: "", totalAmount: "", participantUserIds: [] }); setCreating(false); refresh();
+    } catch {}
   };
 
   const payShare = async (billId) => {
-    await api.paySplitBillShare(billId, { idempotencyKey: safeRandomUUID(), simulateOutcome: "success" });
-    setTimeout(refresh, 2000);
+    try {
+      await api.paySplitBillShare(billId, { idempotencyKey: safeRandomUUID(), simulateOutcome: "success" });
+      setTimeout(refresh, 2000);
+    } catch {}
   };
 
   return (
@@ -6688,8 +6821,10 @@ function BusinessPaymentsPanel({ T, businessId }) {
 
   const requestPayment = async () => {
     if (!customerUserId || !amount) return;
-    await api.requestBusinessPayment(businessId, { customerUserId, amount: Number(amount), note: "Order payment" });
-    setAmount(""); setRequesting(false); refresh();
+    try {
+      await api.requestBusinessPayment(businessId, { customerUserId, amount: Number(amount), note: "Order payment" });
+      setAmount(""); setRequesting(false); refresh();
+    } catch {}
   };
 
   return (
@@ -6863,12 +6998,16 @@ function AISettingsScreen({ T, onBack }) {
   useEffect(() => { refresh(); }, [tab]);
 
   const toggle = async (key) => {
-    const updated = await api.aiUpdatePreferences({ [key]: !prefs[key] });
-    setPrefs(updated);
+    try {
+      const updated = await api.aiUpdatePreferences({ [key]: !prefs[key] });
+      setPrefs(updated);
+    } catch {}
   };
   const toggleContext = async (key) => {
-    const updated = await api.aiUpdatePreferences({ contextAccess: { [key]: !prefs.contextAccess[key] } });
-    setPrefs(updated);
+    try {
+      const updated = await api.aiUpdatePreferences({ contextAccess: { [key]: !prefs.contextAccess[key] } });
+      setPrefs(updated);
+    } catch {}
   };
 
   const Toggle = ({ on, onClick }) => (
@@ -6925,11 +7064,11 @@ function AISettingsScreen({ T, onBack }) {
 
         {tab === "memory" && (
           <>
-            <button onClick={async () => { await api.aiClearAllMemory(); refresh(); }} style={{ fontSize: 11.5, fontWeight: 700, color: "#E0708A", marginBottom: 10 }}>Clear all memory</button>
+            <button onClick={async () => { try { await api.aiClearAllMemory(); refresh(); } catch {} }} style={{ fontSize: 11.5, fontWeight: 700, color: "#E0708A", marginBottom: 10 }}>Clear all memory</button>
             {memory.map((m) => (
               <div key={m.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10, padding: "8px 0", borderBottom: `1px solid ${T.border}` }}>
                 <p style={{ fontSize: 12, color: T.text, margin: 0, flex: 1 }}>{m.content}</p>
-                <button onClick={async () => { await api.aiDeleteMemory(m.id); refresh(); }}><X size={13} color="#E0708A" /></button>
+                <button onClick={async () => { try { await api.aiDeleteMemory(m.id); refresh(); } catch {} }}><X size={13} color="#E0708A" /></button>
               </div>
             ))}
             {memory.length === 0 && <p style={{ fontSize: 12, color: T.textFaint }}>No saved memories.</p>}
@@ -6946,7 +7085,7 @@ function AISettingsScreen({ T, onBack }) {
 
         {tab === "audit" && (
           <>
-            <button onClick={async () => { await api.aiClearAudit(); refresh(); }} style={{ fontSize: 11.5, fontWeight: 700, color: "#E0708A", marginBottom: 10 }}>Clear activity history</button>
+            <button onClick={async () => { try { await api.aiClearAudit(); refresh(); } catch {} }} style={{ fontSize: 11.5, fontWeight: 700, color: "#E0708A", marginBottom: 10 }}>Clear activity history</button>
             {audit.map((e) => (
               <div key={e.id} style={{ padding: "8px 0", borderBottom: `1px solid ${T.border}` }}>
                 <p style={{ margin: 0, fontSize: 12, color: T.text }}>{e.action}</p>
@@ -6980,14 +7119,14 @@ function TasksScreen({ T, onBack }) {
       <div style={{ flex: 1, overflowY: "auto", padding: 12 }}>
         {tasks.map((t) => (
           <div key={t.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 0", borderBottom: `1px solid ${T.border}` }}>
-            <button onClick={async () => { await api.aiToggleTask(t.id); refresh(); }} style={{ width: 20, height: 20, borderRadius: "50%", border: `2px solid ${t.done ? green : T.border}`, background: t.done ? green : "transparent", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+            <button onClick={async () => { try { await api.aiToggleTask(t.id); refresh(); } catch {} }} style={{ width: 20, height: 20, borderRadius: "50%", border: `2px solid ${t.done ? green : T.border}`, background: t.done ? green : "transparent", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
               {t.done && <Check size={12} color="#fff" />}
             </button>
             <div style={{ flex: 1 }}>
               <p style={{ margin: 0, fontSize: 13, color: t.done ? T.textFaint : T.text, textDecoration: t.done ? "line-through" : "none" }}>{t.title}</p>
               {t.due && <p style={{ margin: 0, fontSize: 10.5, color: T.textFaint }}>Due: {t.due}</p>}
             </div>
-            <button onClick={async () => { await api.aiDeleteTask(t.id); refresh(); }}><Trash2 size={13} color="#E0708A" /></button>
+            <button onClick={async () => { try { await api.aiDeleteTask(t.id); refresh(); } catch {} }}><Trash2 size={13} color="#E0708A" /></button>
           </div>
         ))}
         {tasks.length === 0 && <p style={{ textAlign: "center", marginTop: 30, fontSize: 12.5, color: T.textFaint }}>No tasks yet — create one via the AI Assistant, or "Create task" on a message.</p>}
@@ -7020,9 +7159,9 @@ function NotesScreen({ T, onBack }) {
           <div key={n.id} style={{ background: T.bg, borderRadius: 12, padding: 12, marginBottom: 8 }}>
             <div style={{ display: "flex", justifyContent: "space-between" }}>
               <p style={{ margin: 0, fontWeight: 700, fontSize: 13, color: T.text }}>{n.title}</p>
-              <button onClick={async () => { await api.aiDeleteNote(n.id); refresh(); }}><Trash2 size={13} color="#E0708A" /></button>
+              <button onClick={async () => { try { await api.aiDeleteNote(n.id); refresh(); } catch {} }}><Trash2 size={13} color="#E0708A" /></button>
             </div>
-            <p style={{ margin: "4px 0 0", fontSize: 12, color: T.textMuted }}>{n.content.slice(0, 150)}{n.content.length > 150 ? "…" : ""}</p>
+            <p style={{ margin: "4px 0 0", fontSize: 12, color: T.textMuted }}>{(n.content || "").slice(0, 150)}{(n.content || "").length > 150 ? "…" : ""}</p>
             {n.tags?.length > 0 && (
               <div style={{ display: "flex", gap: 4, marginTop: 6 }}>
                 {n.tags.map((t) => <span key={t} style={{ fontSize: 9.5, fontWeight: 700, padding: "2px 8px", borderRadius: 999, background: T.card, color: T.textMuted }}>{t}</span>)}
@@ -7148,6 +7287,15 @@ function AIPlannerScreen({ T, onBack }) {
           </>
         )}
       </div>
+    </div>
+  );
+}
+
+/* ---------------- Root Frame (MUST live outside App so re-renders never remount screens) ---------------- */
+function AppFrame({ T, children }) {
+  return (
+    <div style={{ width: "100%", height: "100dvh", background: T.card, overflow: "hidden", position: "relative", "--cn-border": T.border }}>
+      {children}
     </div>
   );
 }
@@ -7506,12 +7654,6 @@ export default function App() {
     setScreen("home");
   };
 
-  const Frame = ({ children }) => (
-    <div style={{ width: "100%", height: "100dvh", background: T.card, overflow: "hidden", position: "relative", "--cn-border": T.border }}>
-      {children}
-    </div>
-  );
-
   if (!me) return (
     <>
       {wakingServer && (
@@ -7522,12 +7664,12 @@ export default function App() {
       <LoginScreen T={T} onLoggedIn={setMe} />
     </>
   );
-  if (locked) return <Frame><AppLockScreen T={T} onUnlock={() => setLocked(false)} /></Frame>;
+  if (locked) return <AppFrame T={T}><AppLockScreen T={T} onUnlock={() => setLocked(false)} /></AppFrame>;
 
   const isHome = screen === "home";
 
   return (
-    <Frame>
+    <AppFrame T={T}>
       {connState.status === "offline" && (
         <div className="cn-offline-banner">
           <WifiOff size={14} />
@@ -7578,7 +7720,7 @@ export default function App() {
             />
           )}
       {screen === "chat" && activeChat && (
-        <ChatScreen T={T} chat={activeChat} me={me} presence={presence} lastSeen={lastSeen} connState={connState} onOpenLiveModal={() => setLiveModalOpen(true)} onNotify={pushToast} onBack={() => setScreen("home")} onStartCall={startCall} />
+        <ChatScreen key={activeChat.id} T={T} chat={activeChat} me={me} presence={presence} lastSeen={lastSeen} connState={connState} onOpenLiveModal={() => setLiveModalOpen(true)} onNotify={pushToast} onBack={() => setScreen("home")} onStartCall={startCall} />
       )}
       {screen === "ai" && (
         <AIScreen
@@ -7637,7 +7779,7 @@ export default function App() {
       {screen === "communityDetail" && activeCommunityId && (
         <CommunityDetailScreen
           T={T} communityId={activeCommunityId} me={me} onBack={() => setScreen("communities")}
-          onOpenGroup={(chatId) => openChatById(chatId).then(() => setScreen("chat"))}
+          onOpenGroup={openChatById}
         />
       )}
       {screen === "channels" && (
@@ -7654,7 +7796,7 @@ export default function App() {
         />
       )}
       {screen === "businessProfile" && activeBusinessId && (
-        <BusinessProfileScreen T={T} businessId={activeBusinessId} onBack={() => setScreen("business")} onOpenChat={(chatId) => openChatById(chatId).then(() => setScreen("chat"))} />
+        <BusinessProfileScreen T={T} businessId={activeBusinessId} onBack={() => setScreen("business")} onOpenChat={openChatById} />
       )}
       {screen === "businessDashboard" && activeBusinessId && (
         <BusinessDashboardScreen T={T} businessId={activeBusinessId} onBack={() => setScreen("business")} />
@@ -7758,7 +7900,7 @@ export default function App() {
         dbEvents={dbEvents}
       />
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
-    </Frame>
+    </AppFrame>
   );
 }
 

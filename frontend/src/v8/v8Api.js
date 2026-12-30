@@ -1,10 +1,12 @@
-// BASE mirrors src/api.js's convention: a relative "/api" path that works with Vite's
-// dev proxy (see vite.config.js) and with same-origin production deployments alike.
-// VITE_API_URL remains available as an explicit override (e.g. splitting frontend/backend
-// across different domains), but must no longer default to a hardcoded localhost:4000 —
-// that broke every V8 feature (developer portal, admin dashboard, watch, AR/VR) as soon
-// as the app was deployed anywhere other than a developer's own machine.
-const BASE = (import.meta.env.VITE_API_URL || "/api").replace(/\/$/, "");
+import { getServerOrigin } from "../api.js";
+
+// Mirrors src/api.js's convention so V8 works seamlessly on localhost proxy,
+// same-origin production, explicit VITE_API_URL/VITE_API_BASE overrides, and GitHub Pages.
+const getBase = () => {
+  const override = (import.meta.env.VITE_API_URL || "").trim().replace(/\/+$/, "");
+  if (override) return override;
+  return `${getServerOrigin()}/api`;
+};
 
 const auth = () => {
   const t = localStorage.getItem("pc_access_token");
@@ -19,7 +21,7 @@ async function refreshAccessToken() {
   const refreshToken = localStorage.getItem("pc_refresh_token");
   if (!refreshToken) throw new Error("No refresh token");
 
-  refreshPromise = fetch(`${BASE}/auth/refresh`, {
+  refreshPromise = fetch(`${getBase()}/auth/refresh`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ refreshToken }),
@@ -37,7 +39,7 @@ async function refreshAccessToken() {
 }
 
 async function req(path, opt = {}, isRetry = false) {
-  const r = await fetch(BASE + path, {
+  const r = await fetch(getBase() + path, {
     ...opt,
     headers: { "Content-Type": "application/json", ...auth(), ...(opt.headers || {}) },
   });

@@ -37,7 +37,7 @@ function chatSummary(chat, userId) {
     .filter((m) => m.chatId === chat.id)
     .sort((a, b) => a.time - b.time);
   const lastMessage = chatMessages[chatMessages.length - 1] || null;
-  const unread = chatMessages.filter((m) => m.from !== userId && m.status !== "seen").length;
+  const unread = chatMessages.filter((m) => m.from !== userId && m.status !== "seen" && !(m.seenBy || []).includes(userId)).length;
   const lastSender = lastMessage ? db.data.users.find((u) => u.id === lastMessage.from) : null;
 
   const base = {
@@ -502,6 +502,7 @@ router.post("/:id/seen", async (req, res) => {
 
   const updated = [];
   db.data.messages.forEach((m) => {
+    m.seenBy ||= [];
     if (m.chatId === chat.id && m.from !== req.userId && !m.seenBy.includes(req.userId)) {
       m.seenBy.push(req.userId);
       if (receiptsVisible) {
@@ -548,8 +549,7 @@ router.post("/:chatId/messages/:msgId/forward", async (req, res) => {
   if (!original) return res.status(404).json({ error: "Message not found" });
   if (sourceChat.isSecret) return res.status(403).json({ error: "Secret Chat messages can't be forwarded" });
 
-  const { toChatIds = [] } = req.body;
-  const io = req.app.get("io");
+  const toChatIds = Array.isArray(req.body?.toChatIds) ? req.body.toChatIds : [];
   const created = [];
   for (const targetId of toChatIds) {
     const target = db.data.chats.find((c) => c.id === targetId);
@@ -645,6 +645,8 @@ router.post("/:chatId/invite-code/regenerate", async (req, res) => {
   await db.read();
   const chat = db.data.chats.find((c) => c.id === req.params.chatId);
   if (!chat || chat.type !== "group" || !chat.members.includes(req.userId)) return res.status(404).json({ error: "Group not found" });
+  const admins = Array.isArray(chat.adminIds) && chat.adminIds.length ? chat.adminIds : [chat.members[0]];
+  if (!admins.includes(req.userId)) return res.status(403).json({ error: "Only group admins can regenerate the invite link" });
   chat.inviteCode = uuid().slice(0, 8);
   await db.write();
   res.json({ inviteCode: chat.inviteCode });
@@ -665,8 +667,9 @@ router.post("/:chatId/messages/:msgId/vote", async (req, res) => {
   const target = msg.poll.options.find((o) => o.id === optionId);
   if (!target) return res.status(404).json({ error: "Option not found" });
 
+  target.votes ||= [];
   const alreadyOnTarget = target.votes.includes(req.userId);
-  for (const opt of msg.poll.options) opt.votes = opt.votes.filter((id) => id !== req.userId);
+  for (const opt of msg.poll.options) opt.votes = (opt.votes || []).filter((id) => id !== req.userId);
   if (!alreadyOnTarget) target.votes.push(req.userId);
 
   msg.updatedAt = Date.now();

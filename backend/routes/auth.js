@@ -19,7 +19,9 @@ function hashPassword(password, saltHex = null) {
 function verifyPassword(password, storedHash, storedSalt) {
   if (!storedHash || !storedSalt) return false;
   const { hash } = hashPassword(password, storedSalt);
-  return crypto.timingSafeEqual(Buffer.from(hash, "hex"), Buffer.from(storedHash, "hex"));
+  const a = Buffer.from(hash, "hex");
+  const b = Buffer.from(storedHash, "hex");
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 function makeDefaultUserFields() {
@@ -185,8 +187,10 @@ router.post("/verify-otp", otpVerifyLimiter, async (req, res) => {
   if (record?.mode === "demo" && !isDemoOtpAllowed()) {
     return res.status(403).json({ error: "Demo OTP login is disabled on this server." });
   }
+  const expectedHash = hashOtp(phone, code);
   const validHash = record?.codeHash
-    ? crypto.timingSafeEqual(Buffer.from(record.codeHash, "hex"), Buffer.from(hashOtp(phone, code), "hex"))
+    ? (record.codeHash.length === expectedHash.length &&
+       crypto.timingSafeEqual(Buffer.from(record.codeHash, "hex"), Buffer.from(expectedHash, "hex")))
     : (record?.code === code);
   if (!record || !validHash || Date.now() > record.expiresAt) {
     return res.status(400).json({ error: "Invalid or expired OTP" });

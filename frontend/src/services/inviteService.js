@@ -19,9 +19,10 @@ export function buildInviteLink({ inviterPhone = "", inviterName = "Friend", bas
   const origin = baseUrl
     ? String(baseUrl).replace(/\/+$/, "")
     : window.location.origin;
+  const pathname = window.location.pathname || "/";
   const basePath = baseUrl
     ? "/"
-    : (window.location.pathname.endsWith("/") ? window.location.pathname : "/");
+    : (pathname.endsWith("/") ? pathname : `${pathname}/`);
   const qs = new URLSearchParams({
     connect: normalizeInvitePhone(inviterPhone),
     from: String(inviterName || "Friend").slice(0, 60),
