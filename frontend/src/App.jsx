@@ -2497,14 +2497,65 @@ function ProfileScreen({ T, dark, setDark, me, setMe, onBack, onLogout, onOpenDe
           {saved ? "Saved ✓" : "Save changes"}
         </button>
 
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 26, padding: "12px 0", borderTop: `1px solid ${T.border}` }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            {dark ? <Moon size={17} color={T.textMuted} /> : <Sun size={17} color={T.textMuted} />}
-            <span style={{ fontSize: 13.5, color: T.text }}>Dark mode</span>
+        <div style={{ padding: "12px 0", borderTop: `1px solid ${T.border}`, marginTop: 26 }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              {dark ? <Moon size={17} color={T.textMuted} /> : <Sun size={17} color={T.textMuted} />}
+              <span style={{ fontSize: 13.5, color: T.text }}>Appearance</span>
+            </div>
+            <div style={{ display: "flex", gap: 4, background: T.bg, padding: 3, borderRadius: 999, border: `1px solid ${T.border}` }}>
+              {[["light", "Light"], ["dark", "Dark"], ["system", "System"]].map(([mode, label]) => {
+                const active = (localStorage.getItem("pc_theme_mode") || (dark ? "dark" : "light")) === mode;
+                return (
+                  <button
+                    key={mode}
+                    onClick={() => {
+                      localStorage.setItem("pc_theme_mode", mode);
+                      if (mode === "system") {
+                        const sysDark = window.matchMedia?.("(prefers-color-scheme: dark)")?.matches;
+                        setDark(Boolean(sysDark));
+                      } else {
+                        setDark(mode === "dark");
+                      }
+                    }}
+                    style={{
+                      fontSize: 11, fontWeight: 700, padding: "4px 9px", borderRadius: 999,
+                      background: active ? T.card : "transparent",
+                      color: active ? green : T.textMuted,
+                    }}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-          <button onClick={() => setDark((v) => !v)} style={{ width: 40, height: 22, borderRadius: 999, background: dark ? green : "#ccc", position: "relative" }}>
-            <span style={{ position: "absolute", top: 2, left: dark ? 20 : 2, width: 18, height: 18, borderRadius: "50%", background: "#fff", transition: "left .15s" }} />
-          </button>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+            <span style={{ fontSize: 13.5, color: T.text }}>Text size</span>
+            <div style={{ display: "flex", gap: 4, background: T.bg, padding: 3, borderRadius: 999, border: `1px solid ${T.border}` }}>
+              {[["14.5px", "Small"], ["16px", "Default"], ["17.5px", "Large"]].map(([sz, label]) => {
+                const active = (localStorage.getItem("pc_font_size") || "16px") === sz;
+                return (
+                  <button
+                    key={sz}
+                    onClick={() => {
+                      localStorage.setItem("pc_font_size", sz);
+                      document.documentElement.style.fontSize = sz;
+                      setSaved(false);
+                      onNotify?.({ title: "Text size updated", body: `Set to ${label}.`, tone: "success", durationMs: 1500 });
+                    }}
+                    style={{
+                      fontSize: 11, fontWeight: 700, padding: "4px 9px", borderRadius: 999,
+                      background: active ? T.card : "transparent",
+                      color: active ? green : T.textMuted,
+                    }}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px 0", borderTop: `1px solid ${T.border}` }}>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -3049,7 +3100,7 @@ function CreateGroupScreen({ T, onBack, onCreated }) {
 }
 
 /* ---------------- Message bubble ---------------- */
-function MessageBubble({ T, m, mine, meId, senderName, onOpenImage, onReply, onCopy, onEdit, onDelete, onReact, onStar, onPin, onForward, onStopLive, onPollUpdated }) {
+function MessageBubble({ T, m, mine, meId, senderName, onOpenImage, onReply, onCopy, onEdit, onDelete, onReact, onStar, onPin, onForward, onStopLive, onPollUpdated, onRetryQueued }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(m.text);
@@ -3151,7 +3202,15 @@ function MessageBubble({ T, m, mine, meId, senderName, onOpenImage, onReply, onC
           <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 3, marginTop: 3 }}>
             <span style={{ fontSize: 10, color: T.textMuted }}>{timeStr(m.time)}</span>
             {mine && (
-              m.pending || m.queued
+              m.queued ? (
+                <button
+                  onClick={(e) => { e.stopPropagation(); onRetryQueued?.(); }}
+                  title="Queued offline — tap to retry"
+                  style={{ display: "inline-flex", alignItems: "center", gap: 2, fontSize: 10, fontWeight: 700, color: "#D97706" }}
+                >
+                  <Clock size={11} /> Retry
+                </button>
+              ) : m.pending
                 ? <Clock size={11} color={T.textFaint} />
                 : m.status === "seen" ? <CheckCheck size={12} color="#53BDEB" />
                 : m.status === "delivered" ? <CheckCheck size={12} color={T.textFaint} />
@@ -3338,6 +3397,7 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
   const [stickerSearch, setStickerSearch] = useState("");
   const [lightboxImage, setLightboxImage] = useState(null);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [mediaDrawerOpen, setMediaDrawerOpen] = useState(false);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const scrollRef = useRef(null);
   const fileInputRef = useRef(null);
@@ -3956,6 +4016,9 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
                 <Link2 size={16} color="#D97706" /> Group Invite Link
               </button>
             )}
+            <button className="cn-popover-item" onClick={() => { setMediaDrawerOpen(true); setMoreMenuOpen(false); }}>
+              <FileText size={16} color={green} /> Shared Media &amp; Links
+            </button>
             <button className="cn-popover-item" onClick={() => {
               setMoreMenuOpen(false);
               api.exportChatCsv(chat.id).catch((e) => onNotify?.({ title: "Export failed", body: e.message, tone: "error" }));
@@ -4062,7 +4125,11 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
                     </span>
                   </div>
                 )}
-                <MessageBubble T={T} m={m} mine={m.from === me.id} meId={me.id} senderName={senderName} onOpenImage={setLightboxImage} onReply={setReplyTo} onCopy={copyMessageText} onEdit={editMsg} onDelete={deleteMsg} onReact={reactMsg} onStar={starMsg} onPin={pinMsg} onForward={setForwardingId} onStopLive={stopLive} onPollUpdated={(updated) => setMessages((p) => p.map((x) => (x.id === updated.id ? updated : x)))} />
+                <MessageBubble T={T} m={m} mine={m.from === me.id} meId={me.id} senderName={senderName} onOpenImage={setLightboxImage} onReply={setReplyTo} onCopy={copyMessageText} onEdit={editMsg} onDelete={deleteMsg} onReact={reactMsg} onStar={starMsg} onPin={pinMsg} onForward={setForwardingId} onStopLive={stopLive} onPollUpdated={(updated) => setMessages((p) => p.map((x) => (x.id === updated.id ? updated : x)))} onRetryQueued={() => {
+                  flushQueue((item) => api.sendMessage(item.chatId, item.payload))
+                    .then(({ sent }) => { if (sent > 0) onNotify?.({ title: "Sent", body: `Delivered ${sent} queued message${sent > 1 ? "s" : ""}.`, tone: "success", durationMs: 2000 }); })
+                    .catch(() => {});
+                }} />
               </React.Fragment>
             );
           })
@@ -4134,6 +4201,12 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
               <span style={{ fontSize: 12, fontWeight: 700, color: T.text }}>Emojis</span>
               <button className="cn-icon-btn" style={{ width: 26, height: 26 }} onClick={() => toggleComposerPanel(null)}><X size={14} color={T.textMuted} /></button>
             </div>
+            <input
+              value={emojiSearch}
+              onChange={(e) => setEmojiSearch(e.target.value)}
+              placeholder="Search or paste emoji…"
+              style={{ width: "100%", marginBottom: 6, fontSize: 12, border: `1px solid ${T.border}`, borderRadius: 9, padding: "6px 9px", background: T.bg, color: T.text }}
+            />
             <div style={{ display: "flex", gap: 4, marginBottom: 8, overflowX: "auto" }}>
               {tabs.map((cat) => (
                 <button
@@ -4190,6 +4263,12 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
               <span style={{ fontSize: 12, fontWeight: 700, color: T.text }}>Stickers</span>
               <button className="cn-icon-btn" style={{ width: 26, height: 26 }} onClick={() => toggleComposerPanel(null)}><X size={14} color={T.textMuted} /></button>
             </div>
+            <input
+              value={stickerSearch}
+              onChange={(e) => setStickerSearch(e.target.value)}
+              placeholder="Filter stickers…"
+              style={{ width: "100%", marginBottom: 6, fontSize: 12, border: `1px solid ${T.border}`, borderRadius: 9, padding: "6px 9px", background: T.bg, color: T.text }}
+            />
             <div style={{ display: "flex", gap: 4, marginBottom: 8, overflowX: "auto" }}>
               {tabs.map((cat) => (
                 <button
@@ -4359,6 +4438,51 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
       </div>
 
       {forwardingId && <ForwardPicker T={T} onClose={() => setForwardingId(null)} onConfirm={doForward} />}
+      {mediaDrawerOpen && (() => {
+        const photos = messages.filter((m) => m.kind === "image" && m.fileUrl);
+        const videos = messages.filter((m) => m.kind === "video" && m.fileUrl);
+        const docs = messages.filter((m) => m.kind === "document" && m.fileUrl);
+        const links = messages.flatMap((m) => (String(m.text || "").match(/https?:\/\/[^\s<>"']+/gi) || []).map((url) => ({ id: `${m.id}-${url}`, url, time: m.time })));
+        return (
+          <div onClick={() => setMediaDrawerOpen(false)} style={{ position: "fixed", inset: 0, zIndex: 125, background: "rgba(0,0,0,0.5)", display: "flex", justifyContent: "flex-end" }}>
+            <div onClick={(e) => e.stopPropagation()} style={{ width: "min(92vw, 360px)", height: "100%", background: T.card, display: "flex", flexDirection: "column", boxShadow: "-8px 0 30px rgba(0,0,0,0.22)" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px 16px", borderBottom: `1px solid ${T.border}` }}>
+                <p style={{ margin: 0, fontWeight: 700, fontSize: 14.5, color: T.text }}>Shared Media &amp; Links</p>
+                <button className="cn-icon-btn" onClick={() => setMediaDrawerOpen(false)}><X size={16} color={T.textMuted} /></button>
+              </div>
+              <div style={{ flex: 1, overflowY: "auto", padding: 14 }}>
+                <p style={{ margin: "0 0 8px", fontSize: 11, fontWeight: 700, color: T.textMuted }}>PHOTOS ({photos.length})</p>
+                {photos.length === 0 ? <p style={{ fontSize: 12, color: T.textFaint, margin: "0 0 14px" }}>No shared photos yet.</p> : (
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6, marginBottom: 16 }}>
+                    {photos.map((p) => {
+                      const u = resolveMediaUrl(p.fileUrl);
+                      return <img key={p.id} src={u} alt={p.text || "photo"} onClick={() => { setLightboxImage({ url: u, name: p.text || "image" }); setMediaDrawerOpen(false); }} style={{ width: "100%", aspectRatio: "1", objectFit: "cover", borderRadius: 8, cursor: "pointer" }} />;
+                    })}
+                  </div>
+                )}
+                <p style={{ margin: "0 0 8px", fontSize: 11, fontWeight: 700, color: T.textMuted }}>VIDEOS ({videos.length})</p>
+                {videos.length === 0 ? <p style={{ fontSize: 12, color: T.textFaint, margin: "0 0 14px" }}>No shared videos yet.</p> : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 16 }}>
+                    {videos.map((v) => <a key={v.id} href={resolveMediaUrl(v.fileUrl)} target="_blank" rel="noreferrer" style={{ fontSize: 12.5, color: "#0284C7", textDecoration: "underline" }}>🎬 {v.text || "Video"}</a>)}
+                  </div>
+                )}
+                <p style={{ margin: "0 0 8px", fontSize: 11, fontWeight: 700, color: T.textMuted }}>DOCUMENTS ({docs.length})</p>
+                {docs.length === 0 ? <p style={{ fontSize: 12, color: T.textFaint, margin: "0 0 14px" }}>No shared documents yet.</p> : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 16 }}>
+                    {docs.map((d) => <a key={d.id} href={resolveMediaUrl(d.fileUrl)} target="_blank" rel="noreferrer" style={{ fontSize: 12.5, color: T.text, textDecoration: "underline" }}>📄 {d.text || "Document"}</a>)}
+                  </div>
+                )}
+                <p style={{ margin: "0 0 8px", fontSize: 11, fontWeight: 700, color: T.textMuted }}>LINKS ({links.length})</p>
+                {links.length === 0 ? <p style={{ fontSize: 12, color: T.textFaint, margin: 0 }}>No shared links yet.</p> : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                    {links.map((l) => <a key={l.id} href={l.url} target="_blank" rel="noopener noreferrer" style={{ fontSize: 12, color: "#0284C7", wordBreak: "break-all", textDecoration: "underline" }}>{l.url}</a>)}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
       {lightboxImage && (
         <div
           onClick={() => setLightboxImage(null)}
@@ -7473,7 +7597,24 @@ function AppFrame({ T, children }) {
 /* ---------------- Root ---------------- */
 export default function App() {
   const [me, setMe] = useState(() => { captureInviteParam(); return null; });
-  const [dark, setDark] = useState(() => localStorage.getItem("pc_dark") === "1");
+  const [dark, setDark] = useState(() => {
+    const mode = localStorage.getItem("pc_theme_mode");
+    if (mode === "system") return Boolean(window.matchMedia?.("(prefers-color-scheme: dark)")?.matches);
+    if (mode === "dark") return true;
+    if (mode === "light") return false;
+    return localStorage.getItem("pc_dark") === "1";
+  });
+  useEffect(() => {
+    const savedSize = localStorage.getItem("pc_font_size");
+    if (savedSize) document.documentElement.style.fontSize = savedSize;
+    const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
+    if (!mq) return;
+    const onChange = (e) => {
+      if (localStorage.getItem("pc_theme_mode") === "system") setDark(e.matches);
+    };
+    mq.addEventListener?.("change", onChange);
+    return () => mq.removeEventListener?.("change", onChange);
+  }, []);
   const [screen, setScreen] = useState("home");
   const [activeChat, setActiveChat] = useState(null);
   const [presence, setPresence] = useState(new Set());
