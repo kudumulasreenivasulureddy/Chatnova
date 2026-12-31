@@ -1330,10 +1330,26 @@ function LoginScreen({ T, onLoggedIn }) {
                     </button>
                   );
                 })()}
-                <div style={{ textAlign: "center", marginTop: 11 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 11, gap: 8 }}>
                   <button onClick={() => { setCreateAccount((v) => !v); setError(""); }} style={{ fontSize: 12.5, fontWeight: 600, color: green }}>
-                    {createAccount ? "Already have an account? Sign in" : "New to Chatnova? Create an account"}
+                    {createAccount ? "Already have an account? Sign in" : "Create an account"}
                   </button>
+                  {!createAccount && (
+                    <button
+                      onClick={() => {
+                        setError("");
+                        if (emailOtpConfigured) {
+                          setEmailMode("otp");
+                          setEmailOtpStep("enter");
+                        } else {
+                          setError("To sign in without your password, use QR Code login from another signed-in device, or enable Email OTP (EMAIL_PROVIDER, EMAIL_API_KEY, EMAIL_FROM) on the server.");
+                        }
+                      }}
+                      style={{ fontSize: 12, fontWeight: 600, color: T.textMuted }}
+                    >
+                      Forgot password?
+                    </button>
+                  )}
                 </div>
               </>
             )}
@@ -3398,7 +3414,10 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
   const [lightboxImage, setLightboxImage] = useState(null);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [mediaDrawerOpen, setMediaDrawerOpen] = useState(false);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedMsgIds, setSelectedMsgIds] = useState(() => new Set());
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
+  const discardRecordingRef = useRef(false);
   const scrollRef = useRef(null);
   const fileInputRef = useRef(null);
   const typingTimeout = useRef(null);
@@ -3778,6 +3797,11 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
         clearInterval(recordTimerRef.current);
         setRecordSeconds(0);
         stream.getTracks().forEach((t) => t.stop());
+        if (discardRecordingRef.current) {
+          discardRecordingRef.current = false;
+          audioChunks.current = [];
+          return;
+        }
         try {
           const blob = new Blob(audioChunks.current, { type: "audio/webm" });
           if (!blob.size) return;
@@ -3804,9 +3828,17 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
     }
   };
   const stopRecording = () => {
+    discardRecordingRef.current = false;
     clearInterval(recordTimerRef.current);
     mediaRecorder.current?.stop();
     setRecording(false);
+  };
+  const cancelRecording = () => {
+    discardRecordingRef.current = true;
+    clearInterval(recordTimerRef.current);
+    mediaRecorder.current?.stop();
+    setRecording(false);
+    setRecordSeconds(0);
   };
   useEffect(() => () => clearInterval(recordTimerRef.current), []);
 
@@ -4019,6 +4051,9 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
             <button className="cn-popover-item" onClick={() => { setMediaDrawerOpen(true); setMoreMenuOpen(false); }}>
               <FileText size={16} color={green} /> Shared Media &amp; Links
             </button>
+            <button className="cn-popover-item" onClick={() => { setSelectMode((v) => !v); setSelectedMsgIds(new Set()); setMoreMenuOpen(false); }}>
+              <CheckCircle2 size={16} color={violet} /> {selectMode ? "Exit Select Mode" : "Select Messages"}
+            </button>
             <button className="cn-popover-item" onClick={() => {
               setMoreMenuOpen(false);
               api.exportChatCsv(chat.id).catch((e) => onNotify?.({ title: "Export failed", body: e.message, tone: "error" }));
@@ -4125,11 +4160,37 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
                     </span>
                   </div>
                 )}
+                <div
+                  onClick={selectMode ? (e) => {
+                    e.stopPropagation();
+                    setSelectedMsgIds((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(m.id)) next.delete(m.id);
+                      else next.add(m.id);
+                      return next;
+                    });
+                  } : undefined}
+                  style={selectMode ? {
+                    display: "flex", alignItems: "center", gap: 8, padding: "2px 4px", borderRadius: 12, cursor: "pointer",
+                    background: selectedMsgIds.has(m.id) ? "rgba(0,168,132,0.14)" : "transparent",
+                  } : undefined}
+                >
+                  {selectMode && (
+                    <input
+                      type="checkbox"
+                      readOnly
+                      checked={selectedMsgIds.has(m.id)}
+                      style={{ width: 16, height: 16, accentColor: green, flexShrink: 0 }}
+                    />
+                  )}
+                  <div style={selectMode ? { flex: 1, minWidth: 0, pointerEvents: "none" } : undefined}>
                 <MessageBubble T={T} m={m} mine={m.from === me.id} meId={me.id} senderName={senderName} onOpenImage={setLightboxImage} onReply={setReplyTo} onCopy={copyMessageText} onEdit={editMsg} onDelete={deleteMsg} onReact={reactMsg} onStar={starMsg} onPin={pinMsg} onForward={setForwardingId} onStopLive={stopLive} onPollUpdated={(updated) => setMessages((p) => p.map((x) => (x.id === updated.id ? updated : x)))} onRetryQueued={() => {
                   flushQueue((item) => api.sendMessage(item.chatId, item.payload))
                     .then(({ sent }) => { if (sent > 0) onNotify?.({ title: "Sent", body: `Delivered ${sent} queued message${sent > 1 ? "s" : ""}.`, tone: "success", durationMs: 2000 }); })
                     .catch(() => {});
                 }} />
+                  </div>
+                </div>
               </React.Fragment>
             );
           })
@@ -4403,12 +4464,55 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
           <span style={{ fontSize: 11, fontWeight: 700, color: T.textMuted }}>{uploadProgress}%</span>
         </div>
       )}
+      {selectMode && (
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "10px 14px", background: T.card, borderTop: `1px solid ${T.border}` }}>
+          <span style={{ fontSize: 12.5, fontWeight: 700, color: T.text }}>{selectedMsgIds.size} selected</span>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <button
+              disabled={selectedMsgIds.size === 0}
+              onClick={() => {
+                const textOut = messages
+                  .filter((m) => selectedMsgIds.has(m.id) && m.text)
+                  .map((m) => m.text)
+                  .join("\n");
+                if (textOut) copyMessageText(textOut);
+                setSelectMode(false);
+                setSelectedMsgIds(new Set());
+              }}
+              style={{ fontSize: 12, fontWeight: 700, color: green, padding: "5px 10px", borderRadius: 8, background: T.bg }}
+            >
+              Copy
+            </button>
+            <button
+              disabled={selectedMsgIds.size === 0}
+              onClick={async () => {
+                const mineIds = messages.filter((m) => selectedMsgIds.has(m.id) && m.from === me.id).map((m) => m.id);
+                for (const id of mineIds) await deleteMsg(id);
+                setSelectMode(false);
+                setSelectedMsgIds(new Set());
+              }}
+              style={{ fontSize: 12, fontWeight: 700, color: "#EF4444", padding: "5px 10px", borderRadius: 8, background: T.bg }}
+            >
+              Delete mine
+            </button>
+            <button onClick={() => { setSelectMode(false); setSelectedMsgIds(new Set()); }} style={{ fontSize: 12, fontWeight: 600, color: T.textMuted }}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
       {recording && (
-        <div style={{ padding: "5px 14px", background: "rgba(239,68,68,0.1)", borderTop: `1px solid ${T.border}`, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-          <span style={{ fontSize: 12, fontWeight: 700, color: "#EF4444" }}>
-            ● Recording voice… {Math.floor(recordSeconds / 60)}:{String(recordSeconds % 60).padStart(2, "0")}
-          </span>
-          <button onClick={stopRecording} style={{ fontSize: 11.5, fontWeight: 700, color: "#EF4444" }}>Stop & Send</button>
+        <div style={{ padding: "8px 14px", background: "rgba(239,68,68,0.09)", borderTop: `1px solid ${T.border}`, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <span className="cn-wave-bars"><span /><span /><span /><span /><span /></span>
+            <span style={{ fontSize: 12, fontWeight: 700, color: "#EF4444" }}>
+              {Math.floor(recordSeconds / 60)}:{String(recordSeconds % 60).padStart(2, "0")}
+            </span>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <button onClick={cancelRecording} style={{ fontSize: 11.5, fontWeight: 600, color: T.textMuted }}>Cancel</button>
+            <button onClick={stopRecording} style={{ fontSize: 11.5, fontWeight: 700, color: "#fff", background: "#EF4444", padding: "5px 12px", borderRadius: 999 }}>Send</button>
+          </div>
         </div>
       )}
 

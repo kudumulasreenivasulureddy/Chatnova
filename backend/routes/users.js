@@ -1,7 +1,7 @@
 import { Router } from "express";
-import { db } from "../db.js";
+import { db, withDbLock } from "../db.js";
 import { requireAuth } from "../middleware/auth.js";
-import { emitToAll } from "../realtime/realtimeServer.js";
+import { emitToAll, kickAllUserSessions } from "../realtime/realtimeServer.js";
 
 const router = Router();
 router.use(requireAuth);
@@ -37,30 +37,44 @@ router.get("/username-available/:username", async (req, res) => {
   res.json({ available: !taken });
 });
 
+function isSafeAvatarUrl(val) {
+  if (!val) return true;
+  const s = String(val).trim();
+  return /^(\/uploads\/|https?:\/\/)/i.test(s);
+}
+
 // PATCH /api/users/me  { name?, status?, avatarColor?, avatarUrl?, username? }
 router.patch("/me", async (req, res) => {
-  await db.read();
-  const user = db.data.users.find((u) => u.id === req.userId);
-  if (!user) return res.status(404).json({ error: "User not found" });
+  const outcome = await withDbLock(async () => {
+    await db.read();
+    const user = db.data.users.find((u) => u.id === req.userId);
+    if (!user) return { status: 404, error: "User not found" };
 
-  const { name, status, avatarColor, avatarUrl, username } = req.body;
-  if (name !== undefined) user.name = name.trim() || user.name;
-  if (status !== undefined) user.status = status;
-  if (avatarColor !== undefined) user.avatarColor = avatarColor;
-  if (avatarUrl !== undefined) user.avatarUrl = avatarUrl;
-  if (username !== undefined) {
-    const uname = username.trim().toLowerCase();
-    if (uname === "") {
-      user.username = null;
-    } else {
-      if (!USERNAME_RE.test(uname)) return res.status(400).json({ error: "Username must be 3-20 lowercase letters, numbers, or underscores" });
-      const taken = db.data.users.some((u) => u.id !== req.userId && u.username === uname);
-      if (taken) return res.status(409).json({ error: "That username is already taken" });
-      user.username = uname;
+    const { name, status, avatarColor, avatarUrl, username } = req.body;
+    if (avatarUrl !== undefined && avatarUrl !== null && !isSafeAvatarUrl(avatarUrl)) {
+      return { status: 400, error: "Invalid avatar URL" };
     }
-  }
+    if (name !== undefined) user.name = name.trim() || user.name;
+    if (status !== undefined) user.status = status;
+    if (avatarColor !== undefined) user.avatarColor = avatarColor;
+    if (avatarUrl !== undefined) user.avatarUrl = avatarUrl;
+    if (username !== undefined) {
+      const uname = username.trim().toLowerCase();
+      if (uname === "") {
+        user.username = null;
+      } else {
+        if (!USERNAME_RE.test(uname)) return { status: 400, error: "Username must be 3-20 lowercase letters, numbers, or underscores" };
+        const taken = db.data.users.some((u) => u.id !== req.userId && u.username === uname);
+        if (taken) return { status: 409, error: "That username is already taken" };
+        user.username = uname;
+      }
+    }
 
-  await db.write();
+    await db.write();
+    return { status: 200, user: { ...user } };
+  });
+  if (outcome.error) return res.status(outcome.status).json({ error: outcome.error });
+  const user = outcome.user;
   emitToAll("user:updated", {
     id: user.id,
     name: user.name,
@@ -76,19 +90,24 @@ router.patch("/me", async (req, res) => {
 // Chats/messages are kept (so other participants' history isn't destroyed) but the
 // account is removed and can't log in again; group memberships are dropped.
 router.delete("/me", async (req, res) => {
-  await db.read();
-  const user = db.data.users.find((u) => u.id === req.userId);
-  if (!user) return res.status(404).json({ error: "User not found" });
+  const outcome = await withDbLock(async () => {
+    await db.read();
+    const user = db.data.users.find((u) => u.id === req.userId);
+    if (!user) return { status: 404, error: "User not found" };
 
-  db.data.users = db.data.users.filter((u) => u.id !== req.userId);
-  for (const chat of db.data.chats) {
-    if (chat.type === "group") chat.members = chat.members.filter((id) => id !== req.userId);
-  }
-  db.data.sessions = (db.data.sessions || []).filter((s) => s.userId !== req.userId);
-  db.data.contacts = (db.data.contacts || []).filter((c) => c.ownerId !== req.userId);
-  db.data.statuses = (db.data.statuses || []).filter((s) => s.userId !== req.userId);
+    db.data.users = db.data.users.filter((u) => u.id !== req.userId);
+    for (const chat of db.data.chats) {
+      if (chat.type === "group") chat.members = chat.members.filter((id) => id !== req.userId);
+    }
+    db.data.sessions = (db.data.sessions || []).filter((s) => s.userId !== req.userId);
+    db.data.contacts = (db.data.contacts || []).filter((c) => c.ownerId !== req.userId);
+    db.data.statuses = (db.data.statuses || []).filter((s) => s.userId !== req.userId);
 
-  await db.write();
+    await db.write();
+    return { status: 200 };
+  });
+  if (outcome.error) return res.status(outcome.status).json({ error: outcome.error });
+  kickAllUserSessions(req.userId, "Account deleted");
   res.json({ deleted: true });
 });
 
