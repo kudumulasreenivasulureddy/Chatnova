@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db, uuid } from "../db.js";
+import { db, uuid, withDbLock } from "../db.js";
 import { requireAuth } from "../middleware/auth.js";
 import { analyzeMessage, classifyMessage } from "../services/ai/safetyService.js";
 import { isHiddenFor } from "../services/security/hiddenChatService.js";
@@ -404,10 +404,24 @@ router.post("/:id/messages", async (req, res) => {
     scheduledFor: scheduledFor || null,
     expiresAt: computeExpiresAt(chat),
   };
-  db.data.messages.push(message);
-  await db.write();
+  const outcome = await withDbLock(async () => {
+    await db.read();
+    const lockedChat = db.data.chats.find((c) => c.id === chat.id);
+    if (!lockedChat || !lockedChat.members.includes(req.userId)) return { error: 404 };
+    if (clientTempId) {
+      const dup = db.data.messages.find(
+        (m) => m.chatId === lockedChat.id && m.from === req.userId && m.clientTempId === clientTempId
+      );
+      if (dup) return { existing: dup };
+    }
+    db.data.messages.push(message);
+    await db.write();
+    return { chat: lockedChat, message };
+  });
+  if (outcome.error === 404) return res.status(404).json({ error: "Chat not found" });
+  if (outcome.existing) return res.json(outcome.existing);
 
-  emitToChatMembers(chat, "message:new", message);
+  emitToChatMembers(outcome.chat, "message:new", message);
   res.status(201).json(message);
 
   // --- V3 AI: automatic spam/scam detection + message classification ---
@@ -424,67 +438,80 @@ router.post("/:id/messages", async (req, res) => {
 async function analyzeAndClassify(chatId, messageId, text, io) {
   const [safety, classification] = await Promise.all([analyzeMessage(text), classifyMessage(text)]);
 
-  await db.read();
-  const msg = db.data.messages.find((m) => m.id === messageId);
-  if (!msg) return; // deleted before analysis finished
+  const result = await withDbLock(async () => {
+    await db.read();
+    const msg = db.data.messages.find((m) => m.id === messageId);
+    if (!msg) return null; // deleted before analysis finished
 
-  msg.spamScore = safety.spamScore;
-  msg.isSuspicious = safety.isSuspicious;
-  msg.spamReasons = safety.reasons;
-  msg.category = classification.category;
-  msg.updatedAt = Date.now();
-  await db.write();
+    msg.spamScore = safety.spamScore;
+    msg.isSuspicious = safety.isSuspicious;
+    msg.spamReasons = safety.reasons;
+    msg.category = classification.category;
+    msg.updatedAt = Date.now();
+    await db.write();
 
-  const chat = db.data.chats.find((c) => c.id === chatId);
-  if (chat) emitToChatMembers(chat, "message:update", msg);
-  else io.to(chatId).emit("message:update", msg);
+    const chat = db.data.chats.find((c) => c.id === chatId);
+    return { msg: { ...msg }, chat };
+  });
+  if (!result) return;
+  if (result.chat) emitToChatMembers(result.chat, "message:update", result.msg);
+  else io.to(chatId).emit("message:update", result.msg);
 }
 
 // PATCH /api/chats/:chatId/messages/:msgId  { text? , reaction? }
 router.patch("/:chatId/messages/:msgId", async (req, res) => {
-  await db.read();
-  const chat = db.data.chats.find((c) => c.id === req.params.chatId);
-  if (!chat || !chat.members.includes(req.userId)) return res.status(404).json({ error: "Chat not found" });
-  const msg = db.data.messages.find((m) => m.id === req.params.msgId && m.chatId === chat.id);
-  if (!msg) return res.status(404).json({ error: "Message not found" });
+  const outcome = await withDbLock(async () => {
+    await db.read();
+    const chat = db.data.chats.find((c) => c.id === req.params.chatId);
+    if (!chat || !chat.members.includes(req.userId)) return { status: 404, error: "Chat not found" };
+    const msg = db.data.messages.find((m) => m.id === req.params.msgId && m.chatId === chat.id);
+    if (!msg) return { status: 404, error: "Message not found" };
 
-  const { text, reaction, star } = req.body;
-  if (text !== undefined) {
-    if (msg.from !== req.userId) return res.status(403).json({ error: "Can only edit your own messages" });
-    msg.text = text.trim();
-    msg.edited = true;
-  }
-  if (reaction !== undefined) {
-    msg.reactions ||= {};
-    if (msg.reactions[req.userId] === reaction) delete msg.reactions[req.userId];
-    else msg.reactions[req.userId] = reaction;
-  }
-  if (star !== undefined) {
-    msg.starredBy ||= [];
-    const has = msg.starredBy.includes(req.userId);
-    if (star && !has) msg.starredBy.push(req.userId);
-    if (!star && has) msg.starredBy = msg.starredBy.filter((id) => id !== req.userId);
-  }
-  if (text !== undefined || reaction !== undefined || star !== undefined) {
-    msg.updatedAt = Date.now();
-    await db.write();
-    emitToChatMembers(chat, "message:update", msg);
-  }
-  res.json(msg);
+    const { text, reaction, star } = req.body;
+    if (text !== undefined) {
+      if (msg.from !== req.userId) return { status: 403, error: "Can only edit your own messages" };
+      msg.text = text.trim();
+      msg.edited = true;
+    }
+    if (reaction !== undefined) {
+      msg.reactions ||= {};
+      if (msg.reactions[req.userId] === reaction) delete msg.reactions[req.userId];
+      else msg.reactions[req.userId] = reaction;
+    }
+    if (star !== undefined) {
+      msg.starredBy ||= [];
+      const has = msg.starredBy.includes(req.userId);
+      if (star && !has) msg.starredBy.push(req.userId);
+      if (!star && has) msg.starredBy = msg.starredBy.filter((id) => id !== req.userId);
+    }
+    const changed = text !== undefined || reaction !== undefined || star !== undefined;
+    if (changed) {
+      msg.updatedAt = Date.now();
+      await db.write();
+    }
+    return { status: 200, chat, msg: { ...msg }, changed };
+  });
+  if (outcome.error) return res.status(outcome.status).json({ error: outcome.error });
+  if (outcome.changed) emitToChatMembers(outcome.chat, "message:update", outcome.msg);
+  res.json(outcome.msg);
 });
 
 // DELETE /api/chats/:chatId/messages/:msgId
 router.delete("/:chatId/messages/:msgId", async (req, res) => {
-  await db.read();
-  const chat = db.data.chats.find((c) => c.id === req.params.chatId);
-  if (!chat || !chat.members.includes(req.userId)) return res.status(404).json({ error: "Chat not found" });
-  const msg = db.data.messages.find((m) => m.id === req.params.msgId && m.chatId === chat.id);
-  if (!msg) return res.status(404).json({ error: "Message not found" });
-  if (msg.from !== req.userId) return res.status(403).json({ error: "Can only delete your own messages" });
+  const outcome = await withDbLock(async () => {
+    await db.read();
+    const chat = db.data.chats.find((c) => c.id === req.params.chatId);
+    if (!chat || !chat.members.includes(req.userId)) return { status: 404, error: "Chat not found" };
+    const msg = db.data.messages.find((m) => m.id === req.params.msgId && m.chatId === chat.id);
+    if (!msg) return { status: 404, error: "Message not found" };
+    if (msg.from !== req.userId) return { status: 403, error: "Can only delete your own messages" };
 
-  db.data.messages = db.data.messages.filter((m) => m.id !== msg.id);
-  await db.write();
-  emitToChatMembers(chat, "message:delete", { id: msg.id, chatId: chat.id });
+    db.data.messages = db.data.messages.filter((m) => m.id !== msg.id);
+    await db.write();
+    return { status: 200, chat, id: msg.id };
+  });
+  if (outcome.error) return res.status(outcome.status).json({ error: outcome.error });
+  emitToChatMembers(outcome.chat, "message:delete", { id: outcome.id, chatId: outcome.chat.id });
   res.json({ ok: true });
 });
 
@@ -493,28 +520,32 @@ router.delete("/:chatId/messages/:msgId", async (req, res) => {
 // my seen-status is tracked internally (for my own unread counts) but never broadcast
 // to the sender, matching "if you turn off read receipts, others can't see yours either."
 router.post("/:id/seen", async (req, res) => {
-  await db.read();
-  const chat = db.data.chats.find((c) => c.id === req.params.id);
-  if (!chat || !chat.members.includes(req.userId)) return res.status(404).json({ error: "Chat not found" });
+  const outcome = await withDbLock(async () => {
+    await db.read();
+    const chat = db.data.chats.find((c) => c.id === req.params.id);
+    if (!chat || !chat.members.includes(req.userId)) return { status: 404, error: "Chat not found" };
 
-  const me = db.data.users.find((u) => u.id === req.userId);
-  const receiptsVisible = (me?.privacySettings?.readReceipts || "everyone") !== "nobody";
+    const me = db.data.users.find((u) => u.id === req.userId);
+    const receiptsVisible = (me?.privacySettings?.readReceipts || "everyone") !== "nobody";
 
-  const updated = [];
-  db.data.messages.forEach((m) => {
-    m.seenBy ||= [];
-    if (m.chatId === chat.id && m.from !== req.userId && !m.seenBy.includes(req.userId)) {
-      m.seenBy.push(req.userId);
-      if (receiptsVisible) {
-        m.status = "seen";
-        m.updatedAt = Date.now();
+    const updated = [];
+    db.data.messages.forEach((m) => {
+      m.seenBy ||= [];
+      if (m.chatId === chat.id && m.from !== req.userId && !m.seenBy.includes(req.userId)) {
+        m.seenBy.push(req.userId);
+        if (receiptsVisible) {
+          m.status = "seen";
+          m.updatedAt = Date.now();
+        }
+        updated.push({ ...m });
       }
-      updated.push(m);
-    }
+    });
+    if (updated.length > 0) await db.write();
+    return { status: 200, chat, updated, receiptsVisible };
   });
-  await db.write();
-  if (receiptsVisible) updated.forEach((m) => emitToChatMembers(chat, "message:update", m));
-  res.json({ ok: true, updated: updated.length });
+  if (outcome.error) return res.status(outcome.status).json({ error: outcome.error });
+  if (outcome.receiptsVisible) outcome.updated.forEach((m) => emitToChatMembers(outcome.chat, "message:update", m));
+  res.json({ ok: true, updated: outcome.updated.length });
 });
 
 // GET /api/chats/meta/search?q= — excludes hidden chats (V4: hidden-chat search leakage prevention)
@@ -656,43 +687,51 @@ router.post("/:chatId/invite-code/regenerate", async (req, res) => {
 // Single-choice voting: picking a new option clears any previous vote by this user in the
 // same poll. Sending the same optionId again un-votes it (toggle).
 router.post("/:chatId/messages/:msgId/vote", async (req, res) => {
-  await db.read();
-  const chat = db.data.chats.find((c) => c.id === req.params.chatId);
-  if (!chat || !chat.members.includes(req.userId)) return res.status(404).json({ error: "Chat not found" });
-  const msg = db.data.messages.find((m) => m.id === req.params.msgId && m.chatId === chat.id && m.kind === "poll");
-  if (!msg?.poll) return res.status(404).json({ error: "Poll not found" });
+  const outcome = await withDbLock(async () => {
+    await db.read();
+    const chat = db.data.chats.find((c) => c.id === req.params.chatId);
+    if (!chat || !chat.members.includes(req.userId)) return { status: 404, error: "Chat not found" };
+    const msg = db.data.messages.find((m) => m.id === req.params.msgId && m.chatId === chat.id && m.kind === "poll");
+    if (!msg?.poll) return { status: 404, error: "Poll not found" };
 
-  const { optionId } = req.body;
-  if (msg.poll.closed) return res.status(409).json({ error: "This poll is closed" });
-  const target = msg.poll.options.find((o) => o.id === optionId);
-  if (!target) return res.status(404).json({ error: "Option not found" });
+    const { optionId } = req.body;
+    if (msg.poll.closed) return { status: 409, error: "This poll is closed" };
+    const target = msg.poll.options.find((o) => o.id === optionId);
+    if (!target) return { status: 404, error: "Option not found" };
 
-  target.votes ||= [];
-  const alreadyOnTarget = target.votes.includes(req.userId);
-  for (const opt of msg.poll.options) opt.votes = (opt.votes || []).filter((id) => id !== req.userId);
-  if (!alreadyOnTarget) target.votes.push(req.userId);
+    target.votes ||= [];
+    const alreadyOnTarget = target.votes.includes(req.userId);
+    for (const opt of msg.poll.options) opt.votes = (opt.votes || []).filter((id) => id !== req.userId);
+    if (!alreadyOnTarget) target.votes.push(req.userId);
 
-  msg.updatedAt = Date.now();
-  await db.write();
-  emitToChatMembers(chat, "message:update", msg);
-  res.json(msg);
+    msg.updatedAt = Date.now();
+    await db.write();
+    return { status: 200, chat, msg: { ...msg } };
+  });
+  if (outcome.error) return res.status(outcome.status).json({ error: outcome.error });
+  emitToChatMembers(outcome.chat, "message:update", outcome.msg);
+  res.json(outcome.msg);
 });
 
 // POST /api/chats/:chatId/messages/:msgId/close-poll — only the poll creator can close it
 router.post("/:chatId/messages/:msgId/close-poll", async (req, res) => {
-  await db.read();
-  const chat = db.data.chats.find((c) => c.id === req.params.chatId);
-  if (!chat || !chat.members.includes(req.userId)) return res.status(404).json({ error: "Chat not found" });
-  const msg = db.data.messages.find((m) => m.id === req.params.msgId && m.chatId === chat.id && m.kind === "poll");
-  if (!msg?.poll) return res.status(404).json({ error: "Poll not found" });
-  if (msg.from !== req.userId) return res.status(403).json({ error: "Only the poll creator can close this poll" });
+  const outcome = await withDbLock(async () => {
+    await db.read();
+    const chat = db.data.chats.find((c) => c.id === req.params.chatId);
+    if (!chat || !chat.members.includes(req.userId)) return { status: 404, error: "Chat not found" };
+    const msg = db.data.messages.find((m) => m.id === req.params.msgId && m.chatId === chat.id && m.kind === "poll");
+    if (!msg?.poll) return { status: 404, error: "Poll not found" };
+    if (msg.from !== req.userId) return { status: 403, error: "Only the poll creator can close this poll" };
 
-  msg.poll.closed = true;
-  msg.poll.closedAt = Date.now();
-  msg.updatedAt = Date.now();
-  await db.write();
-  emitToChatMembers(chat, "message:update", msg);
-  res.json(msg);
+    msg.poll.closed = true;
+    msg.poll.closedAt = Date.now();
+    msg.updatedAt = Date.now();
+    await db.write();
+    return { status: 200, chat, msg: { ...msg } };
+  });
+  if (outcome.error) return res.status(outcome.status).json({ error: outcome.error });
+  emitToChatMembers(outcome.chat, "message:update", outcome.msg);
+  res.json(outcome.msg);
 });
 
 // PATCH /api/chats/:chatId — update group name / description (admin only)

@@ -778,15 +778,36 @@ function ToastStack({ toasts, onDismiss }) {
     </div>
   );
 }
-// Safely highlights "@Mentions" and auto-links http(s) URLs using pure JSX (no innerHTML).
-function renderTextWithMentions(text = "", T) {
-  const tokenRe = /(https?:\/\/[^\s<>"']+|@[A-Za-z][A-Za-z0-9 ]{0,30}?(?=[.,!?\n]|$| @))/g;
-  const parts = String(text).split(tokenRe);
+// Pure-JSX safe rich formatter: code blocks, blockquotes, lists, bold, italic,
+// underline, strikethrough, inline code, links, and @mentions (zero innerHTML / XSS).
+function renderInlineTokens(text = "", keyPrefix = "t") {
+  const inlineRe = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|__[^_\n]+__|_[^_\n]+_|~[^~\n]+~|https?:\/\/[^\s<>"']+|@[A-Za-z][A-Za-z0-9 ]{0,30}?(?=[.,!?\n]|$| @))/g;
+  const parts = String(text).split(inlineRe);
   return parts.map((part, i) => {
+    const k = `${keyPrefix}-${i}`;
+    if (!part) return null;
+    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+      return <code key={k} className="cn-inline-code">{part.slice(1, -1)}</code>;
+    }
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return <strong key={k}>{part.slice(2, -2)}</strong>;
+    }
+    if (part.startsWith("*") && part.endsWith("*") && part.length > 2) {
+      return <strong key={k}>{part.slice(1, -1)}</strong>;
+    }
+    if (part.startsWith("__") && part.endsWith("__") && part.length > 4) {
+      return <u key={k}>{part.slice(2, -2)}</u>;
+    }
+    if (part.startsWith("_") && part.endsWith("_") && part.length > 2) {
+      return <em key={k}>{part.slice(1, -1)}</em>;
+    }
+    if (part.startsWith("~") && part.endsWith("~") && part.length > 2) {
+      return <s key={k}>{part.slice(1, -1)}</s>;
+    }
     if (/^https?:\/\//i.test(part)) {
       return (
         <a
-          key={i}
+          key={k}
           href={part}
           target="_blank"
           rel="noopener noreferrer"
@@ -798,10 +819,69 @@ function renderTextWithMentions(text = "", T) {
       );
     }
     if (part.startsWith("@")) {
-      return <span key={i} style={{ fontWeight: 700, color: violet }}>{part}</span>;
+      return <span key={k} style={{ fontWeight: 700, color: violet }}>{part}</span>;
     }
-    return <React.Fragment key={i}>{part}</React.Fragment>;
+    return <React.Fragment key={k}>{part}</React.Fragment>;
   });
+}
+
+function renderTextWithMentions(text = "") {
+  const src = String(text || "");
+  if (!src) return null;
+  // Split fenced code blocks first so inner markdown isn't altered
+  const segments = src.split(/(```[\s\S]*?```)/g);
+  return segments.map((seg, sIdx) => {
+    if (seg.startsWith("```") && seg.endsWith("```") && seg.length >= 6) {
+      const inner = seg.slice(3, -3).replace(/^[a-zA-Z0-9_-]*\n/, "");
+      return <pre key={`cb-${sIdx}`} className="cn-code-block">{inner}</pre>;
+    }
+    const lines = seg.split("\n");
+    return (
+      <React.Fragment key={`sg-${sIdx}`}>
+        {lines.map((line, lIdx) => {
+          const isQuote = /^>\s+/.test(line);
+          const isBullet = /^[-*]\s+/.test(line);
+          const isNum = /^\d+\.\s+/.test(line);
+          let content;
+          if (isQuote) {
+            content = <div className="cn-quote-block">{renderInlineTokens(line.replace(/^>\s+/, ""), `q-${sIdx}-${lIdx}`)}</div>;
+          } else if (isBullet) {
+            content = <div style={{ paddingLeft: 10 }}>• {renderInlineTokens(line.replace(/^[-*]\s+/, ""), `b-${sIdx}-${lIdx}`)}</div>;
+          } else if (isNum) {
+            content = <div style={{ paddingLeft: 10 }}>{renderInlineTokens(line, `n-${sIdx}-${lIdx}`)}</div>;
+          } else {
+            content = renderInlineTokens(line, `l-${sIdx}-${lIdx}`);
+          }
+          return (
+            <React.Fragment key={`ln-${sIdx}-${lIdx}`}>
+              {content}
+              {lIdx < lines.length - 1 && !isQuote && !isBullet && !isNum && <br />}
+            </React.Fragment>
+          );
+        })}
+      </React.Fragment>
+    );
+  });
+}
+
+// Compact voice note player with 1x / 1.5x / 2x playback speed control.
+function VoicePlayer({ src }) {
+  const audioRef = useRef(null);
+  const [speed, setSpeed] = useState(1);
+  const cycleSpeed = (e) => {
+    e.stopPropagation();
+    const next = speed === 1 ? 1.5 : speed === 1.5 ? 2 : 1;
+    setSpeed(next);
+    if (audioRef.current) audioRef.current.playbackRate = next;
+  };
+  return (
+    <div className="cn-voice-row" onClick={(e) => e.stopPropagation()}>
+      <audio ref={audioRef} src={src} controls preload="metadata" style={{ height: 34, flex: 1, minWidth: 140 }} />
+      <button type="button" className="cn-speed-pill" onClick={cycleSpeed} title="Playback speed">
+        {speed}×
+      </button>
+    </div>
+  );
 }
 
 // Gentle Web Audio notification chime (zero external audio file; respects pc_sound toggle).
@@ -2993,7 +3073,7 @@ function MessageBubble({ T, m, mine, meId, senderName, onOpenImage, onReply, onC
     if (m.kind === "video") return <video src={mediaUrl} controls style={{ maxWidth: 260, maxHeight: 280, borderRadius: 10, display: "block" }} />;
     if (m.kind === "sticker") return <span style={{ fontSize: 46, lineHeight: 1, display: "block" }}>{m.text}</span>;
     if (m.kind === "poll" && m.poll) return <PollCard T={T} chatId={m.chatId} msgId={m.id} poll={m.poll} meId={meId} canClose={mine && !m.poll.closed} onUpdated={onPollUpdated} />;
-    if (m.kind === "voice") return <audio src={mediaUrl} controls style={{ height: 34 }} />;
+    if (m.kind === "voice") return <VoicePlayer src={mediaUrl} />;
     if ((m.kind === "location" || m.kind === "live_location") && m.location) {
       const { lat, lng } = m.location;
       const isLive = m.kind === "live_location";
@@ -4036,6 +4116,10 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
         </div>
       )}
 
+      {(emojiOpen || stickerOpen || pollOpen || locationPickerOpen || scheduleOpen) && (
+        <div onClick={() => toggleComposerPanel(null)} style={{ position: "fixed", inset: 0, zIndex: 28 }} />
+      )}
+
       {emojiOpen && (() => {
         const tabs = ["Recent", ...Object.keys(EMOJI_CATEGORIES)];
         const baseList = emojiCategory === "Recent"
@@ -4045,7 +4129,11 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
           ? Object.values(EMOJI_CATEGORIES).flat().filter((e) => e.includes(emojiSearch.trim()))
           : baseList;
         return (
-          <div style={{ padding: "8px 10px 10px", borderTop: `1px solid ${T.border}`, background: T.card }}>
+          <div className="cn-composer-popover" style={{ padding: "10px 12px 12px", background: T.card, border: `1px solid ${T.border}` }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
+              <span style={{ fontSize: 12, fontWeight: 700, color: T.text }}>Emojis</span>
+              <button className="cn-icon-btn" style={{ width: 26, height: 26 }} onClick={() => toggleComposerPanel(null)}><X size={14} color={T.textMuted} /></button>
+            </div>
             <div style={{ display: "flex", gap: 4, marginBottom: 8, overflowX: "auto" }}>
               {tabs.map((cat) => (
                 <button
@@ -4061,7 +4149,7 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
                 </button>
               ))}
             </div>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(8, 1fr)", gap: 6, maxHeight: 150, overflowY: "auto" }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(8, 1fr)", gap: 6, maxHeight: 165, overflowY: "auto" }}>
               {(shown.length ? shown : EMOJIS).map((e) => (
                 <button
                   key={`${emojiCategory}-${e}`}
@@ -4075,20 +4163,38 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
                 </button>
               ))}
             </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 5, marginTop: 8, paddingTop: 7, borderTop: `1px solid ${T.border}` }}>
+              <span style={{ fontSize: 10, fontWeight: 700, color: T.textFaint, marginRight: 2 }}>Format:</span>
+              {[["B", "**", "**"], ["I", "_", "_"], ["S", "~", "~"], ["</>", "`", "`"]].map(([lbl, pre, suf]) => (
+                <button
+                  key={lbl}
+                  onClick={() => setText((t) => (t ? `${t} ${pre}text${suf}` : `${pre}text${suf}`))}
+                  style={{ fontSize: 11, fontWeight: 700, padding: "3px 8px", borderRadius: 7, background: T.bg, color: T.textMuted, border: `1px solid ${T.border}` }}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
           </div>
         );
       })()}
 
       {stickerOpen && (() => {
         const tabs = Object.keys(STICKER_CATEGORIES);
-        const shown = STICKER_CATEGORIES[stickerCategory] || STICKERS;
+        const shown = stickerSearch.trim()
+          ? Object.values(STICKER_CATEGORIES).flat().filter((s) => s.includes(stickerSearch.trim()))
+          : (STICKER_CATEGORIES[stickerCategory] || STICKERS);
         return (
-          <div style={{ padding: "8px 10px 10px", borderTop: `1px solid ${T.border}`, background: T.card }}>
+          <div className="cn-composer-popover" style={{ padding: "10px 12px 12px", background: T.card, border: `1px solid ${T.border}` }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
+              <span style={{ fontSize: 12, fontWeight: 700, color: T.text }}>Stickers</span>
+              <button className="cn-icon-btn" style={{ width: 26, height: 26 }} onClick={() => toggleComposerPanel(null)}><X size={14} color={T.textMuted} /></button>
+            </div>
             <div style={{ display: "flex", gap: 4, marginBottom: 8, overflowX: "auto" }}>
               {tabs.map((cat) => (
                 <button
                   key={cat}
-                  onClick={() => setStickerCategory(cat)}
+                  onClick={() => { setStickerCategory(cat); setStickerSearch(""); }}
                   style={{
                     fontSize: 11, fontWeight: 700, padding: "4px 9px", borderRadius: 999, whiteSpace: "nowrap",
                     background: stickerCategory === cat ? "rgba(0,168,132,0.16)" : T.bg,
@@ -4099,7 +4205,7 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
                 </button>
               ))}
             </div>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(6, 1fr)", gap: 6, maxHeight: 150, overflowY: "auto" }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(6, 1fr)", gap: 6, maxHeight: 165, overflowY: "auto" }}>
               {shown.map((s) => (
                 <button
                   key={`${stickerCategory}-${s}`}
@@ -4127,27 +4233,33 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
       })()}
 
       {pollOpen && (
-        <PollComposer T={T} onCancel={() => setPollOpen(false)} onSend={async (question, options) => {
-          try {
-            const msg = await api.sendPoll(chat.id, question, options);
-            setMessages((p) => (p.some((m) => m.id === msg.id) ? p : [...p, msg]));
-            setPollOpen(false);
-          } catch (e) {
-            onNotify?.({ title: "Poll failed", body: e?.message || "Could not send poll", tone: "error" });
-          }
-        }} />
+        <div className="cn-composer-popover" style={{ background: T.card, border: `1px solid ${T.border}` }}>
+          <PollComposer T={T} onCancel={() => setPollOpen(false)} onSend={async (question, options) => {
+            try {
+              const msg = await api.sendPoll(chat.id, question, options);
+              setMessages((p) => (p.some((m) => m.id === msg.id) ? p : [...p, msg]));
+              setPollOpen(false);
+            } catch (e) {
+              onNotify?.({ title: "Poll failed", body: e?.message || "Could not send poll", tone: "error" });
+            }
+          }} />
+        </div>
       )}
 
       {locationPickerOpen && (
-        <div style={{ padding: 14, borderTop: `1px solid ${T.border}` }}>
-          <button onClick={() => { shareLocation(); setLocationPickerOpen(false); }} style={{ display: "flex", alignItems: "center", gap: 10, width: "100%", padding: "10px 4px" }}>
+        <div className="cn-composer-popover" style={{ padding: 14, background: T.card, border: `1px solid ${T.border}` }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
+            <span style={{ fontSize: 12.5, fontWeight: 700, color: T.text }}>Share Location</span>
+            <button className="cn-icon-btn" style={{ width: 26, height: 26 }} onClick={() => setLocationPickerOpen(false)}><X size={14} color={T.textMuted} /></button>
+          </div>
+          <button onClick={() => { shareLocation(); setLocationPickerOpen(false); }} style={{ display: "flex", alignItems: "center", gap: 10, width: "100%", padding: "10px 6px", borderRadius: 10, background: T.bg }}>
             <MapPin size={18} color="#E0708A" />
-            <span style={{ fontSize: 13, color: T.text }}>Share current location</span>
+            <span style={{ fontSize: 13, fontWeight: 600, color: T.text }}>Share current location</span>
           </button>
-          <p style={{ margin: "6px 0 6px 4px", fontSize: 11, fontWeight: 700, color: T.textMuted }}>Share live location for…</p>
+          <p style={{ margin: "10px 0 6px 2px", fontSize: 11, fontWeight: 700, color: T.textMuted }}>Share live location for…</p>
           <div style={{ display: "flex", gap: 8 }}>
             {[["15 min", 15 * 60000], ["1 hour", 60 * 60000], ["8 hours", 8 * 60 * 60000]].map(([label, ms]) => (
-              <button key={label} onClick={() => shareLiveLocation(ms)} style={{ flex: 1, background: T.bg, borderRadius: 10, padding: 10, fontSize: 12, fontWeight: 600, color: T.text }}>
+              <button key={label} onClick={() => shareLiveLocation(ms)} style={{ flex: 1, background: T.bg, border: `1px solid ${T.border}`, borderRadius: 10, padding: 10, fontSize: 12, fontWeight: 600, color: T.text }}>
                 {label}
               </button>
             ))}
@@ -4156,18 +4268,27 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
       )}
 
       {scheduleOpen && (
-        <div style={{ display: "flex", alignItems: "center", gap: 8, padding: 10, borderTop: `1px solid ${T.border}`, background: T.card }}>
-          <input type="datetime-local" value={scheduleAt} onChange={(e) => setScheduleAt(e.target.value)}
-            style={{ flex: 1, minWidth: 0, border: `1px solid ${T.border}`, borderRadius: 10, padding: 8, fontSize: 12.5, background: T.bg, color: T.text }} />
-          <button onClick={scheduleText} disabled={!text.trim() || !scheduleAt}
-            style={{
-              borderRadius: 10, padding: "8px 12px", fontSize: 12, fontWeight: 700, flexShrink: 0,
-              background: (!text.trim() || !scheduleAt) ? T.bg : brandGradient,
-              color: (!text.trim() || !scheduleAt) ? T.textFaint : "#fff",
-              border: (!text.trim() || !scheduleAt) ? `1px solid ${T.border}` : "none",
-            }}>
-            Schedule
-          </button>
+        <div className="cn-composer-popover" style={{ padding: 14, background: T.card, border: `1px solid ${T.border}` }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+            <span style={{ fontSize: 12.5, fontWeight: 700, color: T.text }}>Schedule Message</span>
+            <button className="cn-icon-btn" style={{ width: 26, height: 26 }} onClick={() => setScheduleOpen(false)}><X size={14} color={T.textMuted} /></button>
+          </div>
+          <p style={{ margin: "0 0 8px", fontSize: 11.5, color: T.textMuted }}>
+            {text.trim() ? `Message: "${text.trim().slice(0, 60)}${text.trim().length > 60 ? "…" : ""}"` : "Type your message in the box below, then pick a send time."}
+          </p>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <input type="datetime-local" value={scheduleAt} onChange={(e) => setScheduleAt(e.target.value)}
+              style={{ flex: 1, minWidth: 0, border: `1px solid ${T.border}`, borderRadius: 10, padding: 8, fontSize: 12.5, background: T.bg, color: T.text }} />
+            <button onClick={scheduleText} disabled={!text.trim() || !scheduleAt}
+              style={{
+                borderRadius: 10, padding: "8px 14px", fontSize: 12.5, fontWeight: 700, flexShrink: 0,
+                background: (!text.trim() || !scheduleAt) ? T.bg : brandGradient,
+                color: (!text.trim() || !scheduleAt) ? T.textFaint : "#fff",
+                border: (!text.trim() || !scheduleAt) ? `1px solid ${T.border}` : "none",
+              }}>
+              Schedule
+            </button>
+          </div>
         </div>
       )}
 

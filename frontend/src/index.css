@@ -408,3 +408,70 @@ textarea:focus {
   gap: 8px;
   z-index: 40;
 }
+
+/* Compact floating composer interaction panel (never expands entire screen) */
+.cn-composer-popover {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 70px;
+  max-width: 420px;
+  max-height: min(52dvh, 360px);
+  overflow-y: auto;
+  border-radius: 18px;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.22);
+  z-index: 32;
+  animation: cn-fade-in 0.14s ease-out;
+}
+@media (min-width: 860px) {
+  .cn-composer-popover {
+    left: 14px;
+    right: auto;
+    width: 370px;
+  }
+}
+
+/* Rich text message formatting */
+.cn-code-block {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  background: rgba(15, 23, 42, 0.08);
+  border-radius: 8px;
+  padding: 7px 9px;
+  margin: 4px 0;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.cn-inline-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
+  background: rgba(15, 23, 42, 0.09);
+  border-radius: 5px;
+  padding: 1px 5px;
+}
+.cn-quote-block {
+  border-left: 3px solid var(--cn-accent);
+  padding: 2px 8px;
+  margin: 3px 0;
+  opacity: 0.88;
+  font-style: italic;
+}
+
+/* Voice message playback speed pill */
+.cn-voice-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 210px;
+  max-width: 280px;
+}
+.cn-speed-pill {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: rgba(0, 168, 132, 0.16);
+  color: var(--cn-accent-dark);
+  flex-shrink: 0;
+}

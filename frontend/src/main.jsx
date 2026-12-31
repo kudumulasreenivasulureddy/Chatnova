@@ -51,6 +51,17 @@ class AppErrorBoundary extends React.Component {
 }
 
 const isV8 = new URLSearchParams(window.location.search).get("v8") === "1";
+
+// Lightweight global frontend error diagnostics (never logs tokens or message contents)
+if (typeof window !== "undefined") {
+  window.addEventListener("error", (e) => {
+    console.error("[Chatnova RuntimeError]", e.message || e.error?.message || "Unknown error");
+  });
+  window.addEventListener("unhandledrejection", (e) => {
+    console.warn("[Chatnova UnhandledRejection]", e.reason?.message || String(e.reason || "Unknown"));
+  });
+}
+
 ReactDOM.createRoot(document.getElementById("root")).render(
   <React.StrictMode>
     <AppErrorBoundary>

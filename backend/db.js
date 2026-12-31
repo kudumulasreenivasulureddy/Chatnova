@@ -89,13 +89,23 @@ export const db = {
   },
   async write() {
     if (!engine) return;
-    const snapshot = db.data;
+    // Take a synchronous deep snapshot BEFORE queuing so subsequent in-memory
+    // mutations or reads from concurrent requests cannot corrupt or wipe this write.
+    const snapshot = structuredClone(db.data);
     const next = writeChain.then(
       () => engine.write(snapshot),
       () => engine.write(snapshot)
     );
     writeChain = next.then(() => {}, () => {});
     return next;
+  },
+  async mutate(fn) {
+    return withDbLock(async () => {
+      await db.read();
+      const result = await fn(db.data);
+      await db.write();
+      return result;
+    });
   },
 };
 

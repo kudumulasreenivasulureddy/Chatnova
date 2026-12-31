@@ -301,6 +301,45 @@ try {
   const schedDel = await fetch(`${BASE}/api/scheduled/${sched.id}`, { method: "DELETE", headers: h });
   assert(schedDel.status === 200, "DELETE /scheduled/:id cancels scheduled message");
 
+  // Verify X-Request-Id correlation header is present
+  const reqIdRes = await fetch(`${BASE}/api/ping`);
+  assert(Boolean(reqIdRes.headers.get("x-request-id")), "API responses include X-Request-Id correlation header");
+
+  // Verify concurrent burst writes (10 simultaneous messages) lose zero messages
+  const burstIds = Array.from({ length: 10 }, (_, i) => `burst-${Date.now()}-${i}`);
+  const burstRes = await Promise.all(burstIds.map((tempId, i) =>
+    fetch(`${BASE}/api/chats/${cid}/messages`, {
+      method: "POST", headers: h,
+      body: JSON.stringify({ text: `Concurrent msg ${i}`, kind: "text", clientTempId: tempId }),
+    })
+  ));
+  assert(burstRes.every((r) => r.status === 201), "All 10 concurrent message sends succeeded (201)");
+
+  // Verify FULL persistence across a real backend restart
+  srv.kill("SIGTERM");
+  await new Promise((r) => setTimeout(r, 700));
+  const srv2 = spawn(process.execPath, ["backend/server.js"], {
+    cwd: APP_DIR,
+    env: { ...process.env, PORT: String(TEST_PORT), HOST: "127.0.0.1", SQLITE_DB_PATH: TEMP_DB },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  try {
+    let up2 = false;
+    for (let i = 0; i < 40; i++) {
+      try { const r = await fetch(`${BASE}/api/ping`); if (r.ok) { up2 = true; break; } } catch {}
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    assert(up2, "Backend restarted cleanly on existing SQLite DB");
+    const afterRestart = await (await fetch(`${BASE}/api/chats/${cid}/messages`, { headers: h })).json();
+    const missing = burstIds.filter((id) => !afterRestart.some((m) => m.clientTempId === id));
+    assert(missing.length === 0, `All 10 concurrent messages persisted across backend restart (missing=${missing.length})`);
+    const sorted = afterRestart.every((m, idx) => idx === 0 || (m.time || 0) >= (afterRestart[idx - 1].time || 0));
+    assert(sorted, "Restored message history is ordered chronologically");
+  } finally {
+    srv2.kill("SIGTERM");
+    await new Promise((r) => setTimeout(r, 300));
+  }
+
   console.log("\nAll Chatnova verification checks passed.");
 } finally {
   srv.kill("SIGTERM");

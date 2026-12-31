@@ -13,7 +13,7 @@ if (fs.existsSync(envPath) && typeof process.loadEnvFile === "function") {
   process.loadEnvFile(envPath);
 }
 
-import { initDB, db, uuid, getDbEngineInfo, checkpointWal } from "./db.js";
+import { initDB, db, uuid, withDbLock, getDbEngineInfo, checkpointWal } from "./db.js";
 import { requireAuth } from "./middleware/auth.js";
 import { gzipCompression } from "./middleware/compression.js";
 import { metricsMiddleware } from "./realtime/requestMetrics.js";
@@ -152,27 +152,29 @@ app.use("/api/realtime", realtimeApiRoutes);
 ----------------------------------------------------------------- */
 const scheduledTimer = setInterval(async () => {
   try {
-    await db.read();
-    db.data.scheduled ||= [];
-    const now = Date.now();
-    const due = db.data.scheduled.filter((s) => s.sendAt <= now);
-    if (due.length === 0) return;
-
     const toEmit = [];
-    for (const item of due) {
-      const chat = db.data.chats.find((c) => c.id === item.chatId);
-      const otherOnline = chat ? chat.members.filter((m) => m !== item.from && isUserOnline(m)) : [];
-      const message = {
-        id: uuid(), chatId: item.chatId, from: item.from, text: item.text,
-        kind: item.kind || "text", fileUrl: item.fileUrl || null, time: Date.now(),
-        updatedAt: Date.now(), status: otherOnline.length > 0 ? "delivered" : "sent",
-        seenBy: [], deliveredTo: otherOnline, reactions: {}, starredBy: [], mentions: [], wasScheduled: true,
-      };
-      db.data.messages.push(message);
-      if (chat) toEmit.push({ chat, message });
-    }
-    db.data.scheduled = db.data.scheduled.filter((s) => s.sendAt > now);
-    await db.write();
+    await withDbLock(async () => {
+      await db.read();
+      db.data.scheduled ||= [];
+      const now = Date.now();
+      const due = db.data.scheduled.filter((s) => s.sendAt <= now);
+      if (due.length === 0) return;
+
+      for (const item of due) {
+        const chat = db.data.chats.find((c) => c.id === item.chatId);
+        const otherOnline = chat ? chat.members.filter((m) => m !== item.from && isUserOnline(m)) : [];
+        const message = {
+          id: uuid(), chatId: item.chatId, from: item.from, text: item.text,
+          kind: item.kind || "text", fileUrl: item.fileUrl || null, time: Date.now(),
+          updatedAt: Date.now(), status: otherOnline.length > 0 ? "delivered" : "sent",
+          seenBy: [], deliveredTo: otherOnline, reactions: {}, starredBy: [], mentions: [], wasScheduled: true,
+        };
+        db.data.messages.push(message);
+        if (chat) toEmit.push({ chat, message });
+      }
+      db.data.scheduled = db.data.scheduled.filter((s) => s.sendAt > now);
+      await db.write();
+    });
     for (const { chat, message } of toEmit) emitToChatMembers(chat, "message:new", message);
   } catch (e) {
     logger.error("scheduled_publisher_failed", { error: e?.message });
@@ -261,8 +263,15 @@ app.use("/api", (req, res) => {
 });
 
 app.use((err, req, res, next) => {
-  logger.error("unhandled_request_error", { error: err?.message, path: req.path, method: req.method });
-  res.status(500).json({ error: "Internal server error" });
+  logger.error("unhandled_request_error", { reqId: req.reqId, error: err?.message, path: req.path, method: req.method });
+  res.status(500).json({ error: "Internal server error", requestId: req.reqId || null });
+});
+
+process.on("unhandledRejection", (reason) => {
+  logger.error("process_unhandled_rejection", { error: reason?.message || String(reason) });
+});
+process.on("uncaughtException", (err) => {
+  logger.error("process_uncaught_exception", { error: err?.message || String(err) });
 });
 
 async function shutdown(signal) {
