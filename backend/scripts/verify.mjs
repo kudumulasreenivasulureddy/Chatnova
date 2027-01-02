@@ -318,6 +318,18 @@ try {
   });
   assert(badAvatarUrl.status === 400, "PATCH /users/me blocks javascript: avatarUrl (400)");
 
+  // Verify realtime DB user queries/exports never leak password hashes, emails, or phones
+  const rtUsers = await (await fetch(`${BASE}/api/realtime/db/collections/users`, { headers: h })).json();
+  assert(
+    Array.isArray(rtUsers.items) && rtUsers.items.every((u) => !u.passwordHash && !u.passwordSalt && !u.email && !u.phone && !u.appLock && !u.twoFactor),
+    "GET /realtime/db/collections/users strips passwordHash, email, phone, appLock, and twoFactor"
+  );
+  const rtExportUsers = await (await fetch(`${BASE}/api/realtime/db/export/users?format=json`, { headers: h })).json();
+  assert(
+    Array.isArray(rtExportUsers.items) && rtExportUsers.items.every((u) => !u.passwordHash && !u.passwordSalt && !u.email && !u.phone && !u.appLock && !u.twoFactor),
+    "GET /realtime/db/export/users strips passwordHash, email, phone, appLock, and twoFactor"
+  );
+
   // Verify X-Request-Id correlation header is present
   const reqIdRes = await fetch(`${BASE}/api/ping`);
   assert(Boolean(reqIdRes.headers.get("x-request-id")), "API responses include X-Request-Id correlation header");

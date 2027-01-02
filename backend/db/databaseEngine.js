@@ -32,7 +32,7 @@ export const REALTIME_COLLECTIONS = [
 
 // Sensitive collections/fields that must never emit raw values in change feeds.
 const PRIVATE_FIELDS = {
-  users: ["appLock", "twoFactor", "webauthnCredentials", "passwordHash", "passwordSalt"],
+  users: ["appLock", "twoFactor", "webauthnCredentials", "passwordHash", "passwordSalt", "email", "phone"],
 };
 
 let pgStateStore = null;

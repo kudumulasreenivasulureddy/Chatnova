@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { requireAuth } from "../middleware/auth.js";
 import { verifyAccessToken } from "../services/sessionService.js";
+import { roleHasPermission } from "../services/admin/adminAuthService.js";
 import {
   db,
   onDbChange,
@@ -18,6 +19,24 @@ import { getLanUrls, getRealtimeStats } from "../realtime/realtimeServer.js";
 import { getHttpMetrics } from "../realtime/requestMetrics.js";
 
 const router = Router();
+
+function stripPrivateUserFields(u) {
+  if (!u || typeof u !== "object") return u;
+  const { appLock, twoFactor, webauthnCredentials, passwordHash, passwordSalt, email, phone, ...safe } = u;
+  return safe;
+}
+
+// POST /api/realtime/db/backup — restricted to platform admins in production
+async function requireOpsOrDev(req, res, next) {
+  if (process.env.NODE_ENV !== "production") return next();
+  await db.read();
+  const user = db.data.users.find((u) => u.id === req.userId);
+  const phones = (process.env.ADMIN_PHONE_NUMBERS || "").split(",").map((p) => p.trim()).filter(Boolean);
+  if (user && (roleHasPermission(user.adminRole, "health.view") || user.adminRole === "super_admin" || (user.phone && phones.includes(user.phone)))) {
+    return next();
+  }
+  return res.status(403).json({ error: "Admin access required in production" });
+}
 
 // Authorization helper so CDC feeds / SSE streams / collection queries never leak
 // private messages, notifications, tasks, notes, or another user's private records.
@@ -234,10 +253,7 @@ router.get("/db/collections/:collection", async (req, res) => {
     count: filtered.length,
     latestSeq: getLatestChangeSeq(),
     items: filtered.map((u) => {
-      if (collection === "users") {
-        const { appLock, twoFactor, webauthnCredentials, ...safe } = u;
-        return safe;
-      }
+      if (collection === "users") return stripPrivateUserFields(u);
       return u;
     }),
   });
@@ -274,7 +290,7 @@ router.post("/db/sync", async (req, res) => {
 });
 
 // POST /api/realtime/db/backup — Atomic online SQLite WAL snapshot (VACUUM INTO)
-router.post("/db/backup", async (req, res) => {
+router.post("/db/backup", requireOpsOrDev, async (req, res) => {
   try {
     const label = req.body?.label || "api";
     const snapshot = await createDbSnapshot(label);
@@ -285,12 +301,12 @@ router.post("/db/backup", async (req, res) => {
 });
 
 // GET /api/realtime/db/backups — List available database snapshots
-router.get("/db/backups", (req, res) => {
+router.get("/db/backups", requireOpsOrDev, (req, res) => {
   res.json({ ok: true, backups: listDbSnapshots() });
 });
 
 // POST /api/realtime/db/checkpoint — Flush SQLite WAL frames into main DB file
-router.post("/db/checkpoint", (req, res) => {
+router.post("/db/checkpoint", requireOpsOrDev, (req, res) => {
   try {
     const result = checkpointWal(req.body?.mode || "PASSIVE");
     res.status(result.ok ? 200 : 400).json(result);
@@ -321,10 +337,7 @@ router.get("/db/export/:collection", async (req, res) => {
     data: item,
     op: "select",
   }, ctx)).map((u) => {
-    if (collection === "users") {
-      const { appLock, twoFactor, webauthnCredentials, ...safe } = u;
-      return safe;
-    }
+    if (collection === "users") return stripPrivateUserFields(u);
     const { _meta, ...clean } = u;
     return clean;
   });
