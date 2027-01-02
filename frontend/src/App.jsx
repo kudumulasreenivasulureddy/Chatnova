@@ -61,16 +61,19 @@ const violet = "#6C5CE7";
 const EMOJIS = ["😂", "❤️", "🔥", "👍", "🎉", "😍", "😮", "🙏", "🥳", "😴", "💯", "🤝", "😅", "🤔", "👏", "😢"];
 const STICKERS = ["🎉", "😂", "❤️", "👍", "🔥", "🥳", "😍", "🙌", "😎", "🤝", "🎂", "☕", "🌸", "🐶", "🐱", "⚽"];
 const EMOJI_CATEGORIES = {
-  Smileys: ["😀", "😃", "😄", "😁", "😅", "😂", "🤣", "😊", "😇", "🙂", "😉", "😍", "🥰", "😘", "😋", "😎", "🤩", "🥳", "🤔", "😮", "😢", "😭", "😡", "😴"],
-  Gestures: ["👍", "👎", "👏", "🙌", "🤝", "🙏", "✌️", "🤞", "👌", "👋", "💪", "🫡", "🫶", "☝️", "✋", "🤙"],
-  Hearts: ["❤️", "🧡", "💛", "💚", "💙", "💜", "🖤", "🤍", "💖", "💗", "💯", "🔥", "⭐", "✨", "💫", "⚡"],
-  Fun: ["🎉", "🎊", "🎂", "🎁", "☕", "🍕", "🚀", "🎯", "🏆", "🎵", "📸", "💡", "🌸", "🐶", "🐱", "⚽"],
+  Smileys: ["😀", "😃", "😄", "😁", "😅", "😂", "🤣", "😊", "😇", "🙂", "😉", "😍", "🥰", "😘", "😋", "😎", "🤩", "🥳", "🤔", "😮", "😢", "😭", "😡", "😴", "🤗", "🤭", "😌", "🫠", "🫡", "🤠", "😇", "🥺"],
+  Gestures: ["👍", "👎", "👏", "🙌", "🤝", "🙏", "✌️", "🤞", "👌", "👋", "💪", "🫡", "🫶", "☝️", "✋", "🤙", "🫰", "👊", "🤌", "🙋"],
+  Hearts: ["❤️", "🧡", "💛", "💚", "💙", "💜", "🖤", "🤍", "💖", "💗", "💓", "💞", "💘", "💯", "🔥", "⭐", "✨", "💫", "⚡", "🌟"],
+  Fun: ["🎉", "🎊", "🎂", "🎁", "☕", "🍕", "🍔", "🍦", "🚀", "🎯", "🏆", "🎵", "📸", "💡", "🌸", "🐶", "🐱", "🦋", "⚽", "🎮"],
+  Daily: ["📬", "💬", "📅", "📍", "⏰", "📌", "📎", "📝", "🔔", "🔒", "🌈", "☀️", "🌙", "☔", "🚗", "✈️", "🏠", "💻", "📱", "🎧"],
 };
 const STICKER_CATEGORIES = {
   Reactions: ["😂", "😍", "👍", "🔥", "😮", "🙏", "😎", "😭", "🤔", "💯", "👏", "🙌"],
   Love: ["❤️", "💖", "🥰", "😘", "🫶", "💐", "🌹", "💕", "😍", "✨", "🤗", "💌"],
   Party: ["🎉", "🥳", "🎊", "🎂", "🎁", "🍾", "🥂", "🎶", "💃", "🕺", "⭐", "🏆"],
   Vibes: ["☕", "🍕", "🚀", "🌸", "🐶", "🐱", "⚽", "🎮", "🏖️", "🌙", "🌈", "😎"],
+  Moods: ["😌", "🤩", "🥹", "🤣", "😴", "🫡", "🤯", "😇", "🤪", "🥶", "🫠", "🤠"],
+  Daily: ["👋", "💬", "📬", "📍", "⏰", "💪", "📚", "💻", "🎧", "🌟", "🍀", "🕊️"],
 };
 function getRecentEmojis() {
   try {
@@ -488,39 +491,52 @@ function NewChatModal({ T, open, onClose, presence, onSelectChat, onCreateGroup,
 function WelcomePane({ T, me, onOpenNewChat, onOpenCreateGroup, onOpenContacts, onOpenAI, connState, onOpenLiveModal }) {
   return (
     <div className="cn-welcome" style={{ background: T.bg }}>
+      <div className="cn-hero-stickers" style={{ background: T.card, border: `1px solid ${T.border}` }}>
+        <span>👋</span>
+        <span>💬</span>
+        <span>✨</span>
+        <span>🚀</span>
+      </div>
       <div style={{
         width: 76, height: 76, borderRadius: 24, background: brandGradient,
         display: "flex", alignItems: "center", justifyContent: "center",
-        boxShadow: "0 16px 40px rgba(0,168,132,0.28)", marginBottom: 20,
+        boxShadow: "0 16px 40px rgba(0,168,132,0.28)", marginBottom: 18,
       }}>
         <MessageSquare size={36} color="#fff" />
       </div>
       <h2 style={{ margin: "0 0 8px", fontSize: 26, fontWeight: 800, color: T.text, letterSpacing: -0.5 }}>
-        Welcome back, {me?.name || "Friend"}
+        Welcome back, {me?.name || "Friend"} 😊
       </h2>
-      <p style={{ margin: "0 0 24px", maxWidth: 420, fontSize: 14, lineHeight: 1.6, color: T.textMuted }}>
-        Select a conversation from the left sidebar to start chatting in real time with delivery ticks, typing indicators, HD WebRTC calls, and end-to-end encrypted Secret Chats.
+      <p style={{ margin: "0 0 22px", maxWidth: 420, fontSize: 14, lineHeight: 1.6, color: T.textMuted }}>
+        Pick a chat from the sidebar to message in real time with expressive stickers, live polls, voice notes, location sharing, and HD calls.
       </p>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 10, justifyContent: "center", marginBottom: 26 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 10, justifyContent: "center", marginBottom: 22 }}>
         <button onClick={onOpenNewChat} style={{ display: "inline-flex", alignItems: "center", gap: 7, background: brandGradient, color: "#fff", borderRadius: 12, padding: "11px 18px", fontSize: 13.5, fontWeight: 700, boxShadow: "0 6px 18px rgba(0,168,132,0.25)" }}>
-          <MessageSquare size={16} /> New Chat
+          <span>💬</span> New Chat
         </button>
         <button onClick={onOpenCreateGroup} style={{ display: "inline-flex", alignItems: "center", gap: 7, background: T.card, color: T.text, border: `1px solid ${T.border}`, borderRadius: 12, padding: "11px 18px", fontSize: 13.5, fontWeight: 600 }}>
-          <Plus size={16} /> New Group
+          <span>👥</span> New Group
         </button>
         <button onClick={onOpenContacts} style={{ display: "inline-flex", alignItems: "center", gap: 7, background: T.card, color: T.text, border: `1px solid ${T.border}`, borderRadius: 12, padding: "11px 18px", fontSize: 13.5, fontWeight: 600 }}>
-          <Users size={16} /> Contacts
+          <span>📇</span> Contacts
         </button>
         <button onClick={onOpenAI} style={{ display: "inline-flex", alignItems: "center", gap: 7, background: T.card, color: T.text, border: `1px solid ${T.border}`, borderRadius: 12, padding: "11px 18px", fontSize: 13.5, fontWeight: 600 }}>
-          <Sparkles size={16} color={violet} /> AI Assistant
+          <span>✨</span> AI Assistant
         </button>
+      </div>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, justifyContent: "center", marginBottom: 16 }}>
+        {["🎭 Stickers", "📊 Polls", "🎙️ Voice", "📍 Location", "📅 Schedule"].map((chip) => (
+          <span key={chip} style={{ fontSize: 11, fontWeight: 600, color: T.textMuted, background: T.card, border: `1px solid ${T.border}`, borderRadius: 999, padding: "4px 10px" }}>
+            {chip}
+          </span>
+        ))}
       </div>
       <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 12, color: T.textFaint }}>
         <Lock size={13} color={green} />
-        <span>End-to-end encrypted · Real-time sync</span>
+        <span>Email OTP verified · Real-time sync</span>
         <span>·</span>
         <button onClick={onOpenLiveModal} style={{ color: green, fontWeight: 700 }}>
-          {connState?.status === "connected" ? `Connected${connState.latencyMs != null ? ` (${connState.latencyMs}ms)` : ""}` : "Connection"}
+          {connState?.status === "connected" ? `🟢 Connected${connState.latencyMs != null ? ` (${connState.latencyMs}ms)` : ""}` : "🟡 Connecting"}
         </button>
       </div>
     </div>
@@ -929,60 +945,26 @@ function Avatar({ name, size = 40, online, color = "#7C6FE0", avatarUrl }) {
   );
 }
 
-/* ---------------- Login ---------------- */
+/* ---------------- Login (Email OTP ONLY — no phone number login) ---------------- */
 function LoginScreen({ T, onLoggedIn }) {
-  const [tab, setTab] = useState("email"); // "email" | "qr" | "phone"
-  const [step, setStep] = useState("phone");
-  const [phone, setPhone] = useState("");
-  const [code, setCode] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [country, setCountry] = useState({ iso: "IN", name: "India", dial: "+91" });
-  const [countryOpen, setCountryOpen] = useState(false);
-  const activeAuthMode = getActiveAuthMode();
-  const [otpMode, setOtpMode] = useState(activeAuthMode === "firebase" ? "sms" : "unconfigured");
-  const [otpLength, setOtpLength] = useState(activeAuthMode === "firebase" ? 6 : 4);
-  const [resendSec, setResendSec] = useState(0);
-  // Real Email + Password (works immediately with scrypt hashing — no fake OTP)
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
-  const [emailPhone, setEmailPhone] = useState("");
-  const [password, setPassword] = useState("");
-  const [showPass, setShowPass] = useState(false);
-  const [createAccount, setCreateAccount] = useState(false);
-  // Real 6-digit Email OTP (Brevo / Resend / webhook) — enabled automatically once configured on server
-  const [emailOtpConfigured, setEmailOtpConfigured] = useState(false);
-  const [emailMode, setEmailMode] = useState("password"); // "otp" | "password"
+  const [emailOtpConfigured, setEmailOtpConfigured] = useState(null); // null = checking, true/false
   const [emailOtpStep, setEmailOtpStep] = useState("enter"); // "enter" | "verify"
   const [emailOtpCode, setEmailOtpCode] = useState("");
-  // Real WhatsApp-style QR Device Linking state
-  const [qrState, setQrState] = useState(null); // { sessionId, secret, code, dataUrl, expiresAt }
-  const [qrExpired, setQrExpired] = useState(false);
+  const [resendSec, setResendSec] = useState(0);
+  const [error, setError] = useState("");
+  const [info, setInfo] = useState("");
+  const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
+  const checkEmailStatus = useCallback(() => {
+    setEmailOtpConfigured(null);
     api.getEmailOtpStatus()
-      .then((st) => {
-        if (st?.configured) {
-          setEmailOtpConfigured(true);
-          setEmailMode("otp");
-        }
-      })
-      .catch(() => {});
+      .then((st) => setEmailOtpConfigured(Boolean(st?.configured)))
+      .catch(() => setEmailOtpConfigured(false));
   }, []);
 
-  useEffect(() => {
-    if (activeAuthMode === "firebase") {
-      setOtpMode("sms");
-      setOtpLength(6);
-      return;
-    }
-    api.getSmsStatus()
-      .then((st) => {
-        setOtpMode(st.mode === "sms" ? "sms" : "unconfigured");
-        setOtpLength(st.otpLength === 6 ? 6 : 4);
-      })
-      .catch(() => setOtpMode("unconfigured"));
-  }, [activeAuthMode]);
+  useEffect(() => { checkEmailStatus(); }, [checkEmailStatus]);
 
   useEffect(() => {
     if (resendSec <= 0) return;
@@ -996,512 +978,188 @@ function LoginScreen({ T, onLoggedIn }) {
     onLoggedIn(data.user);
   }, [onLoggedIn]);
 
-  const startQrSession = useCallback(async () => {
-    setError("");
-    setQrExpired(false);
-    try {
-      const info = await api.qrInit();
-      const dataUrl = await QRCode.toDataURL(info.qrPayload, { width: 200, margin: 2, color: { dark: "#111B21", light: "#FFFFFF" } });
-      setQrState({ ...info, dataUrl });
-    } catch (e) {
-      setError(e.message || "Could not start QR login");
-    }
-  }, []);
+  const isValidEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 
-  useEffect(() => {
-    if (tab !== "qr") return;
-    startQrSession();
-  }, [tab, startQrSession]);
-
-  useEffect(() => {
-    if (tab !== "qr" || !qrState) return;
-    let done = false;
-    const sock = connectQrSocket();
-    const handleApproved = (payload) => {
-      if (done || !payload?.accessToken) return;
-      done = true;
-      sock.disconnect();
-      finishLogin(payload);
-    };
-    sock.on("connect", () => sock.emit("qr:watch", { sessionId: qrState.sessionId }));
-    sock.on("qr:approved", handleApproved);
-
-    const poll = setInterval(async () => {
-      if (done) return;
-      if (Date.now() > qrState.expiresAt) {
-        setQrExpired(true);
-        clearInterval(poll);
-        return;
-      }
-      try {
-        const st = await api.qrStatus(qrState.sessionId, qrState.secret);
-        if (st.status === "approved" && st.accessToken) handleApproved(st);
-      } catch {
-        setQrExpired(true);
-        clearInterval(poll);
-      }
-    }, 2500);
-
-    return () => {
-      done = true;
-      clearInterval(poll);
-      sock.disconnect();
-    };
-  }, [tab, qrState, finishLogin]);
-
-  const COUNTRIES = [
-    { iso: "IN", name: "India", dial: "+91" },
-    { iso: "US", name: "United States", dial: "+1" },
-    { iso: "GB", name: "United Kingdom", dial: "+44" },
-    { iso: "AU", name: "Australia", dial: "+61" },
-    { iso: "AE", name: "UAE", dial: "+971" },
-    { iso: "SG", name: "Singapore", dial: "+65" },
-  ];
-
-  const sendOtp = async () => {
-    if (otpMode !== "sms") {
-      setError("Real SMS OTP isn't active on this server yet. Please use Email or QR Code login.");
+  const handleSendEmailOtp = async () => {
+    if (!isValidEmail) {
+      setError("Please enter a valid email address.");
       return;
     }
-    setError(""); setBusy(true);
+    setError(""); setInfo(""); setBusy(true);
     try {
-      const res = await sendPhoneOtp(phone, { recaptchaContainerId: "cn-recaptcha-container" });
-      if (res.mode) setOtpMode(res.mode);
-      if (res.otpLength === 6 || res.otpLength === 4) setOtpLength(res.otpLength);
-      setStep("otp");
-      setResendSec(30);
-    }
-    catch (e) { setError(e.message); }
-    finally { setBusy(false); }
-  };
-  const verify = async () => {
-    setError(""); setBusy(true);
-    try {
-      const data = await verifyPhoneOtp(phone, code);
-      finishLogin(data);
-    } catch (e) { setError(e.message); }
-    finally { setBusy(false); }
-  };
-  const handleGoogleLogin = async () => {
-    setError(""); setBusy(true);
-    try {
-      const data = await signInWithGoogle();
-      finishLogin(data);
-    } catch (e) { setError(e.message); }
-    finally { setBusy(false); }
-  };
-  const handleSendEmailOtp = async () => {
-    setError(""); setBusy(true);
-    try {
-      await api.sendEmailOtp(email.trim());
+      const res = await api.sendEmailOtp(email.trim());
       setEmailOtpStep("verify");
       setResendSec(30);
-    } catch (e) { setError(e.message); }
-    finally { setBusy(false); }
+      setInfo(res?.message || `Verification code sent to ${email.trim()} 📬`);
+    } catch (e) {
+      setError(e.message || "Could not send verification email.");
+    } finally {
+      setBusy(false);
+    }
   };
+
   const handleVerifyEmailOtp = async () => {
+    if (emailOtpCode.trim().length !== 6) {
+      setError("Enter the 6-digit OTP code from your email.");
+      return;
+    }
     setError(""); setBusy(true);
     try {
       const data = await api.verifyEmailOtp({
         email: email.trim(),
         code: emailOtpCode.trim(),
         name: fullName.trim() || undefined,
-        phone: emailPhone.trim() || undefined,
       });
       finishLogin(data);
-    } catch (e) { setError(e.message); }
-    finally { setBusy(false); }
+    } catch (e) {
+      setError(e.message || "Invalid or expired OTP code.");
+    } finally {
+      setBusy(false);
+    }
   };
-  const handleEmailLogin = async () => {
-    setError(""); setBusy(true);
-    try {
-      const data = createAccount
-        ? await api.emailRegister({ name: fullName.trim(), email: email.trim(), password, phone: emailPhone.trim() })
-        : await api.emailLogin({ email: email.trim(), password });
-      finishLogin(data);
-    } catch (e) { setError(e.message); }
-    finally { setBusy(false); }
-  };
+
+  const floatingStickers = [
+    { e: "💬", top: "9%", left: "7%", delay: "0s" },
+    { e: "✨", top: "14%", right: "9%", delay: "1.1s" },
+    { e: "💌", bottom: "16%", left: "8%", delay: "2.2s" },
+    { e: "🚀", bottom: "12%", right: "10%", delay: "0.6s" },
+    { e: "🎉", top: "48%", left: "4%", delay: "1.7s" },
+    { e: "🔒", top: "44%", right: "5%", delay: "2.8s" },
+  ];
 
   return (
     <div className="cn-login-bg">
-      <div className="cn-login-card" style={{ background: T.card, border: `1px solid ${T.border}` }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 16 }}>
-          <div style={{ width: 46, height: 46, borderRadius: 15, background: brandGradient, display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 10px 24px rgba(0,168,132,0.32)" }}>
-            <MessageSquare size={23} color="#fff" />
+      {floatingStickers.map((s, idx) => (
+        <span
+          key={idx}
+          aria-hidden="true"
+          className="cn-sticker-float"
+          style={{ top: s.top, bottom: s.bottom, left: s.left, right: s.right, animationDelay: s.delay }}
+        >
+          {s.e}
+        </span>
+      ))}
+
+      <div className="cn-login-card" style={{ background: T.card, border: `1px solid ${T.border}`, position: "relative", zIndex: 2 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 18 }}>
+          <div style={{ width: 50, height: 50, borderRadius: 16, background: brandGradient, display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 10px 24px rgba(0,168,132,0.32)", fontSize: 24 }}>
+            💬
           </div>
           <div>
-            <p style={{ margin: 0, fontSize: 20, fontWeight: 800, color: T.text, letterSpacing: -0.4 }}>Chatnova</p>
-            <p style={{ margin: 0, fontSize: 11.5, fontWeight: 600, color: green }}>Real-Time Messaging · Calls · AI</p>
+            <p style={{ margin: 0, fontSize: 21, fontWeight: 800, color: T.text, letterSpacing: -0.4 }}>Chatnova ✨</p>
+            <p style={{ margin: 0, fontSize: 11.5, fontWeight: 600, color: green }}>Private Email Login · Real-Time Chat</p>
           </div>
         </div>
 
         <h1 style={{ fontSize: 21, fontWeight: 800, margin: "0 0 6px", color: T.text, letterSpacing: -0.4 }}>
-          {tab === "qr" ? "Link with QR Code" : tab === "phone" ? (step === "otp" ? "Enter verification code" : "Sign in with Phone") : (createAccount ? "Create your account" : "Sign in to Chatnova")}
+          {emailOtpStep === "verify" ? "Check your inbox 📬" : "Sign in with Email 💌"}
         </h1>
-        {(() => {
-          const inv = readPendingConnect();
-          return inv ? (
-            <div style={{ margin: "8px 0 10px", padding: "9px 12px", borderRadius: 12, background: "rgba(0,168,132,0.12)", border: "1px solid rgba(0,168,132,0.3)", fontSize: 12, color: T.text, lineHeight: 1.45 }}>
-              <strong>{inv.from}</strong> (+91 {inv.phone}) invited you to chat on Chatnova! Sign in below to connect directly.
-            </div>
-          ) : null;
-        })()}
+        <p style={{ margin: "0 0 16px", fontSize: 13, color: T.textMuted, lineHeight: 1.5 }}>
+          {emailOtpStep === "verify"
+            ? <>Enter the 6-digit OTP we sent to <strong style={{ color: T.text }}>{email.trim()}</strong> to unlock Chatnova.</>
+            : "Enter your email address and we'll send a 6-digit one-time passcode to verify it's you. No phone number needed!"}
+        </p>
 
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 5, background: T.bg, padding: 4, borderRadius: 12, margin: "12px 0 14px", border: `1px solid ${T.border}` }}>
-          {[
-            { id: "email", label: "Email" },
-            { id: "qr", label: "QR Code" },
-            { id: "phone", label: "Phone OTP" },
-          ].map((t) => (
+        {emailOtpConfigured === false && emailOtpStep === "enter" && (
+          <div style={{ marginBottom: 14, padding: "11px 13px", borderRadius: 12, background: "rgba(217,119,6,0.12)", border: "1px solid rgba(217,119,6,0.35)", fontSize: 12, color: T.text, lineHeight: 1.45 }}>
+            <p style={{ margin: "0 0 4px", fontWeight: 700 }}>⚠️ Email OTP server not connected yet</p>
+            <p style={{ margin: "0 0 8px", color: T.textMuted }}>
+              To deliver real 6-digit OTP emails, set <code>EMAIL_PROVIDER</code> (<code>brevo</code> or <code>resend</code>), <code>EMAIL_API_KEY</code>, and <code>EMAIL_FROM</code> in Render Environment.
+            </p>
+            <button onClick={checkEmailStatus} style={{ fontSize: 11.5, fontWeight: 700, color: green }}>
+              ↻ Recheck server status
+            </button>
+          </div>
+        )}
+
+        {emailOtpStep === "enter" ? (
+          <div>
+            <label style={{ display: "block", fontSize: 11.5, fontWeight: 700, color: T.textMuted, marginBottom: 5 }}>
+              Email address
+            </label>
+            <div className="cn-input-focus" style={{ display: "flex", alignItems: "center", gap: 8, border: `1.5px solid ${T.border}`, borderRadius: 13, padding: "11px 13px", background: T.bg, marginBottom: 10 }}>
+              <span style={{ fontSize: 16 }}>📧</span>
+              <input
+                type="email"
+                autoFocus
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && isValidEmail && !busy && handleSendEmailOtp()}
+                placeholder="you@example.com"
+                style={{ border: "none", outline: "none", flex: 1, fontSize: 14.5, background: "transparent", color: T.text }}
+              />
+            </div>
+
+            <label style={{ display: "block", fontSize: 11.5, fontWeight: 700, color: T.textMuted, marginBottom: 5 }}>
+              Display name <span style={{ fontWeight: 500, color: T.textFaint }}>(optional for new accounts)</span>
+            </label>
+            <div className="cn-input-focus" style={{ display: "flex", alignItems: "center", gap: 8, border: `1.5px solid ${T.border}`, borderRadius: 13, padding: "11px 13px", background: T.bg }}>
+              <span style={{ fontSize: 16 }}>😊</span>
+              <input
+                type="text"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && isValidEmail && !busy && handleSendEmailOtp()}
+                placeholder="What should friends call you?"
+                style={{ border: "none", outline: "none", flex: 1, fontSize: 14, background: "transparent", color: T.text }}
+              />
+            </div>
+
             <button
-              key={t.id}
-              onClick={() => { setTab(t.id); setError(""); setStep("phone"); }}
+              onClick={handleSendEmailOtp}
+              disabled={busy || !isValidEmail || emailOtpConfigured === false}
               style={{
-                padding: "8px 6px", borderRadius: 9, fontSize: 12.5, fontWeight: 700,
-                background: tab === t.id ? T.card : "transparent",
-                color: tab === t.id ? green : T.textMuted,
-                boxShadow: tab === t.id ? "0 1px 4px rgba(0,0,0,0.12)" : "none",
+                marginTop: 14, width: "100%", borderRadius: 13, padding: 13.5, fontWeight: 700, fontSize: 14.5,
+                background: isValidEmail && emailOtpConfigured !== false ? brandGradient : T.bg,
+                color: isValidEmail && emailOtpConfigured !== false ? "#fff" : T.textFaint,
+                border: isValidEmail && emailOtpConfigured !== false ? "none" : `1px solid ${T.border}`,
+                boxShadow: isValidEmail && emailOtpConfigured !== false ? "0 8px 20px rgba(0,168,132,0.28)" : "none",
               }}
             >
-              {t.label}
+              {busy ? "Sending OTP… ⏳" : "Send Verification Code 📨"}
             </button>
-          ))}
-        </div>
-
-        <div id="cn-recaptcha-container" />
-
-        {tab === "email" && (
-          <div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginBottom: 10 }}>
-              {[
-                { id: "otp", label: "Email OTP" },
-                { id: "password", label: "Password" },
-              ].map((m) => (
-                <button
-                  key={m.id}
-                  onClick={() => { setEmailMode(m.id); setEmailOtpStep("enter"); setError(""); }}
-                  style={{
-                    padding: "7px 8px", borderRadius: 9, fontSize: 12, fontWeight: 700,
-                    border: `1px solid ${emailMode === m.id ? green : T.border}`,
-                    background: emailMode === m.id ? "rgba(0,168,132,0.12)" : T.bg,
-                    color: emailMode === m.id ? green : T.textMuted,
-                  }}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
-
-            {emailMode === "otp" && !emailOtpConfigured ? (
-              <div style={{ padding: "12px 13px", borderRadius: 12, background: T.bg, border: `1px solid ${T.border}`, fontSize: 12.5, color: T.textMuted, lineHeight: 1.5 }}>
-                <p style={{ margin: "0 0 6px", fontWeight: 700, color: T.text }}>Real-time Email OTP isn't active on the server yet</p>
-                <p style={{ margin: "0 0 10px" }}>
-                  To send real 6-digit OTP emails, set <code>EMAIL_PROVIDER</code> (<code>brevo</code> or <code>resend</code>), <code>EMAIL_API_KEY</code>, and <code>EMAIL_FROM</code> on the Render server.
-                </p>
-                <button
-                  onClick={() => { setEmailMode("password"); setError(""); }}
-                  style={{ width: "100%", borderRadius: 10, padding: "9px 12px", fontWeight: 700, fontSize: 13, background: brandGradient, color: "#fff" }}
-                >
-                  Use Email &amp; Password instead
-                </button>
-              </div>
-            ) : emailOtpConfigured && emailMode === "otp" ? (
-              emailOtpStep === "enter" ? (
-                <>
-                  <input
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    onKeyDown={(e) => e.key === "Enter" && email && handleSendEmailOtp()}
-                    placeholder="Email address"
-                    style={{ width: "100%", border: `1.5px solid ${T.border}`, borderRadius: 12, padding: "11px 13px", fontSize: 14, background: T.bg, color: T.text }}
-                  />
-                  <button
-                    onClick={handleSendEmailOtp}
-                    disabled={busy || !email}
-                    style={{
-                      marginTop: 12, width: "100%", borderRadius: 13, padding: 13, fontWeight: 700, fontSize: 14.5,
-                      background: email ? brandGradient : T.bg,
-                      color: email ? "#fff" : T.textFaint,
-                      border: email ? "none" : `1px solid ${T.border}`,
-                      boxShadow: email ? "0 8px 20px rgba(0,168,132,0.25)" : "none",
-                    }}
-                  >
-                    {busy ? "Sending code…" : "Send 6-Digit Email OTP"}
-                  </button>
-                </>
-              ) : (
-                <>
-                  <p style={{ fontSize: 12.5, color: T.textMuted, margin: "0 0 8px" }}>
-                    Enter the 6-digit code sent to <strong>{email}</strong>.
-                  </p>
-                  <input
-                    value={emailOtpCode}
-                    onChange={(e) => setEmailOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                    onKeyDown={(e) => e.key === "Enter" && emailOtpCode.length === 6 && handleVerifyEmailOtp()}
-                    placeholder="••••••"
-                    style={{ width: "100%", textAlign: "center", fontSize: 24, fontWeight: 700, letterSpacing: 8, border: `1.5px solid ${T.border}`, borderRadius: 12, padding: 12, background: T.bg, color: T.text, marginBottom: 8 }}
-                  />
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-                    <button onClick={() => { setEmailOtpStep("enter"); setEmailOtpCode(""); setError(""); }} style={{ fontSize: 12, fontWeight: 600, color: T.textMuted }}>
-                      Change email
-                    </button>
-                    <button disabled={resendSec > 0 || busy} onClick={handleSendEmailOtp} style={{ fontSize: 12, fontWeight: 700, color: resendSec > 0 ? T.textFaint : green }}>
-                      {resendSec > 0 ? `Resend in ${resendSec}s` : "Resend OTP"}
-                    </button>
-                  </div>
-                  <button
-                    onClick={handleVerifyEmailOtp}
-                    disabled={busy || emailOtpCode.length !== 6}
-                    style={{
-                      width: "100%", borderRadius: 13, padding: 13, fontWeight: 700, fontSize: 14.5,
-                      background: emailOtpCode.length === 6 ? brandGradient : T.bg,
-                      color: emailOtpCode.length === 6 ? "#fff" : T.textFaint,
-                      border: emailOtpCode.length === 6 ? "none" : `1px solid ${T.border}`,
-                    }}
-                  >
-                    {busy ? "Verifying…" : "Verify & Sign In"}
-                  </button>
-                </>
-              )
-            ) : (
-              <>
-                {createAccount && (
-                  <input
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder="Full name"
-                    style={{ width: "100%", border: `1.5px solid ${T.border}`, borderRadius: 12, padding: "11px 13px", fontSize: 14, background: T.bg, color: T.text, marginBottom: 9 }}
-                  />
-                )}
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="Email address"
-                  style={{ width: "100%", border: `1.5px solid ${T.border}`, borderRadius: 12, padding: "11px 13px", fontSize: 14, background: T.bg, color: T.text, marginBottom: 9 }}
-                />
-                {createAccount && (
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, border: `1.5px solid ${T.border}`, borderRadius: 12, padding: "10px 13px", background: T.bg, marginBottom: 9 }}>
-                    <span style={{ fontWeight: 700, color: T.textMuted, fontSize: 13.5 }}>+91</span>
-                    <input
-                      value={emailPhone}
-                      onChange={(e) => setEmailPhone(e.target.value.replace(/\D/g, "").slice(0, 10))}
-                      placeholder="Phone number (optional, lets friends find you)"
-                      style={{ border: "none", outline: "none", flex: 1, fontSize: 13.5, background: "transparent", color: T.text }}
-                    />
-                  </div>
-                )}
-                <div style={{ display: "flex", alignItems: "center", border: `1.5px solid ${T.border}`, borderRadius: 12, background: T.bg, paddingRight: 8 }}>
-                  <input
-                    type={showPass ? "text" : "password"}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    onKeyDown={(e) => e.key === "Enter" && email && password && (!createAccount || fullName) && handleEmailLogin()}
-                    placeholder={createAccount ? "Create password (min 6 chars)" : "Password"}
-                    style={{ border: "none", outline: "none", flex: 1, padding: "11px 13px", fontSize: 14, background: "transparent", color: T.text }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPass((v) => !v)}
-                    title={showPass ? "Hide password" : "Show password"}
-                    style={{ padding: 4, display: "flex", alignItems: "center", color: T.textMuted }}
-                  >
-                    {showPass ? <EyeOff size={16} /> : <Eye size={16} />}
-                  </button>
-                </div>
-                {(() => {
-                  const canSubmit = Boolean(email && password && (!createAccount || fullName.trim()));
-                  return (
-                    <button
-                      onClick={handleEmailLogin}
-                      disabled={busy || !canSubmit}
-                      style={{
-                        marginTop: 14, width: "100%", borderRadius: 13, padding: 13, fontWeight: 700, fontSize: 14.5,
-                        background: canSubmit ? brandGradient : T.bg,
-                        color: canSubmit ? "#fff" : T.textFaint,
-                        border: canSubmit ? "none" : `1px solid ${T.border}`,
-                        boxShadow: canSubmit ? "0 8px 20px rgba(0,168,132,0.25)" : "none",
-                        cursor: canSubmit ? "pointer" : "not-allowed",
-                      }}
-                    >
-                      {busy ? "Please wait…" : createAccount ? "Create Account" : "Sign In"}
-                    </button>
-                  );
-                })()}
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 11, gap: 8 }}>
-                  <button onClick={() => { setCreateAccount((v) => !v); setError(""); }} style={{ fontSize: 12.5, fontWeight: 600, color: green }}>
-                    {createAccount ? "Already have an account? Sign in" : "Create an account"}
-                  </button>
-                  {!createAccount && (
-                    <button
-                      onClick={() => {
-                        setError("");
-                        if (emailOtpConfigured) {
-                          setEmailMode("otp");
-                          setEmailOtpStep("enter");
-                        } else {
-                          setError("To sign in without your password, use QR Code login from another signed-in device, or enable Email OTP (EMAIL_PROVIDER, EMAIL_API_KEY, EMAIL_FROM) on the server.");
-                        }
-                      }}
-                      style={{ fontSize: 12, fontWeight: 600, color: T.textMuted }}
-                    >
-                      Forgot password?
-                    </button>
-                  )}
-                </div>
-              </>
-            )}
           </div>
-        )}
-
-        {tab === "qr" && (
-          <div style={{ textAlign: "center" }}>
-            <p style={{ fontSize: 12.5, color: T.textMuted, margin: "0 0 12px", lineHeight: 1.45 }}>
-              Open Chatnova on your logged-in phone → <strong>Profile → Linked devices → Link a device</strong> and scan this QR code or enter the pairing code below.
-            </p>
-            <div style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: 212, height: 212, borderRadius: 18, background: "#fff", border: `1px solid ${T.border}`, padding: 6, margin: "0 auto" }}>
-              {qrState?.dataUrl && !qrExpired ? (
-                <img src={qrState.dataUrl} alt="Login QR Code" style={{ width: 200, height: 200, borderRadius: 12 }} />
-              ) : (
-                <button onClick={startQrSession} style={{ color: "#111B21", fontSize: 12.5, fontWeight: 700, display: "flex", flexDirection: "column", alignItems: "center", gap: 6 }}>
-                  <RefreshCw size={22} color={green} />
-                  <span>{qrExpired ? "Code expired — tap to refresh" : "Generating QR…"}</span>
-                </button>
-              )}
-            </div>
-            {qrState?.code && !qrExpired && (
-              <div style={{ marginTop: 12, padding: "9px 14px", borderRadius: 12, background: T.bg, border: `1px solid ${T.border}`, display: "inline-flex", alignItems: "center", gap: 10 }}>
-                <span style={{ fontSize: 11, fontWeight: 600, color: T.textMuted }}>Pairing code:</span>
-                <span style={{ fontSize: 17, fontWeight: 800, letterSpacing: 3, color: T.text }}>
-                  {qrState.code.slice(0, 3)}-{qrState.code.slice(3)}
-                </span>
-              </div>
-            )}
-            <div style={{ marginTop: 10 }}>
-              <button onClick={startQrSession} style={{ fontSize: 12, fontWeight: 600, color: green }}>
-                ↻ Refresh QR code
+        ) : (
+          <div>
+            <input
+              autoFocus
+              inputMode="numeric"
+              value={emailOtpCode}
+              onChange={(e) => setEmailOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+              onKeyDown={(e) => e.key === "Enter" && emailOtpCode.length === 6 && !busy && handleVerifyEmailOtp()}
+              placeholder="••••••"
+              style={{ width: "100%", textAlign: "center", fontSize: 28, fontWeight: 800, letterSpacing: 10, border: `1.5px solid ${T.border}`, borderRadius: 14, padding: 14, background: T.bg, color: T.text, marginBottom: 10 }}
+            />
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+              <button onClick={() => { setEmailOtpStep("enter"); setEmailOtpCode(""); setError(""); setInfo(""); }} style={{ fontSize: 12, fontWeight: 600, color: T.textMuted }}>
+                ← Change email
+              </button>
+              <button disabled={resendSec > 0 || busy} onClick={handleSendEmailOtp} style={{ fontSize: 12, fontWeight: 700, color: resendSec > 0 ? T.textFaint : green }}>
+                {resendSec > 0 ? `Resend in ${resendSec}s` : "↻ Resend OTP"}
               </button>
             </div>
+            <button
+              onClick={handleVerifyEmailOtp}
+              disabled={busy || emailOtpCode.length !== 6}
+              style={{
+                width: "100%", borderRadius: 13, padding: 13.5, fontWeight: 700, fontSize: 14.5,
+                background: emailOtpCode.length === 6 ? brandGradient : T.bg,
+                color: emailOtpCode.length === 6 ? "#fff" : T.textFaint,
+                border: emailOtpCode.length === 6 ? "none" : `1px solid ${T.border}`,
+                boxShadow: emailOtpCode.length === 6 ? "0 8px 20px rgba(0,168,132,0.28)" : "none",
+              }}
+            >
+              {busy ? "Verifying… ⏳" : "Verify & Open Chatnova 🚀"}
+            </button>
           </div>
         )}
 
-        {tab === "phone" && (
-          <>
-            {otpMode !== "sms" ? (
-              <div style={{ padding: "14px 13px", borderRadius: 13, background: T.bg, border: `1px solid ${T.border}`, textAlign: "left" }}>
-                <p style={{ margin: "0 0 6px", fontSize: 13, fontWeight: 700, color: T.text }}>Real SMS OTP isn't enabled yet</p>
-                <p style={{ margin: "0 0 12px", fontSize: 12, color: T.textMuted, lineHeight: 1.5 }}>
-                  No fake OTP codes are used here. Sign in right now with <strong>Email</strong> or scan a <strong>QR Code</strong> from another logged-in device.
-                </p>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                  <button onClick={() => setTab("email")} style={{ background: brandGradient, color: "#fff", borderRadius: 10, padding: "10px 8px", fontSize: 12.5, fontWeight: 700 }}>
-                    Use Email Login
-                  </button>
-                  <button onClick={() => setTab("qr")} style={{ background: T.card, border: `1px solid ${T.border}`, color: T.text, borderRadius: 10, padding: "10px 8px", fontSize: 12.5, fontWeight: 700 }}>
-                    Use QR Code
-                  </button>
-                </div>
-              </div>
-            ) : step === "phone" ? (
-              <>
-                <p style={{ fontSize: 13, color: T.textMuted, marginTop: 0, lineHeight: 1.45 }}>
-                  We'll send a {otpLength}-digit verification code to your phone number.
-                </p>
-                <div style={{ position: "relative", marginTop: 10 }}>
-                  <button onClick={() => setCountryOpen((v) => !v)} style={{
-                    display: "flex", alignItems: "center", gap: 10, width: "100%", border: `1px solid ${T.border}`,
-                    borderRadius: 14, padding: "12px 14px", marginBottom: 10, background: T.bg,
-                  }}>
-                    <span style={{ fontSize: 10.5, fontWeight: 800, color: "#fff", background: brandGradient, borderRadius: 6, padding: "3px 6px" }}>{country.iso}</span>
-                    <span style={{ flex: 1, textAlign: "left", fontSize: 13.5, fontWeight: 600, color: T.text }}>{country.name}</span>
-                    <span style={{ fontSize: 13.5, fontWeight: 600, color: T.textMuted }}>{country.dial}</span>
-                    <ChevronRight size={14} color={T.textMuted} style={{ transform: countryOpen ? "rotate(90deg)" : "rotate(0deg)", transition: "transform .15s" }} />
-                  </button>
-                  {countryOpen && (
-                    <div style={{ position: "absolute", top: "100%", left: 0, right: 0, zIndex: 20, background: T.card, border: `1px solid ${T.border}`, borderRadius: 14, boxShadow: "0 12px 32px rgba(0,0,0,.18)", overflow: "hidden" }}>
-                      {COUNTRIES.map((c) => (
-                        <button key={c.dial} onClick={() => { setCountry(c); setCountryOpen(false); }} style={{
-                          display: "flex", alignItems: "center", gap: 10, width: "100%", padding: "11px 14px",
-                          background: country.dial === c.dial ? T.bg : "transparent",
-                        }}>
-                          <span style={{ fontSize: 10, fontWeight: 800, color: T.text, background: T.border, borderRadius: 5, padding: "2px 5px" }}>{c.iso}</span>
-                          <span style={{ flex: 1, textAlign: "left", fontSize: 13, color: T.text }}>{c.name}</span>
-                          <span style={{ fontSize: 12.5, color: T.textMuted }}>{c.dial}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-                <div className="cn-input-focus" style={{ display: "flex", alignItems: "center", gap: 10, border: `1.5px solid ${T.border}`, borderRadius: 14, padding: "12px 14px", background: T.bg }}>
-                  <span style={{ fontWeight: 700, color: T.textMuted, fontSize: 15 }}>{country.dial}</span>
-                  <div style={{ width: 1, height: 18, background: T.border }} />
-                  <input value={phone} onChange={(e) => setPhone(e.target.value.replace(/\D/g, "").slice(0, 10))}
-                    onKeyDown={(e) => e.key === "Enter" && phone.length >= 10 && country.dial === "+91" && sendOtp()}
-                    placeholder="98765 43210" style={{ border: "none", outline: "none", flex: 1, fontSize: 15.5, fontWeight: 600, background: "transparent", color: T.text }} />
-                </div>
-                {(() => {
-                  const canSend = phone.length >= 10 && country.dial === "+91";
-                  return (
-                    <button onClick={sendOtp} disabled={!canSend || busy}
-                      style={{
-                        marginTop: 14, width: "100%", borderRadius: 13, padding: 13, fontWeight: 700, fontSize: 14.5,
-                        background: canSend ? brandGradient : T.bg,
-                        color: canSend ? "#fff" : T.textFaint,
-                        border: canSend ? "none" : `1px solid ${T.border}`,
-                        cursor: canSend ? "pointer" : "not-allowed",
-                      }}>
-                      {busy ? "Sending code…" : "Send OTP"}
-                    </button>
-                  );
-                })()}
-              </>
-            ) : (
-              <>
-                <p style={{ fontSize: 13, color: T.textMuted, marginTop: 0 }}>
-                  Enter the {otpLength}-digit verification code sent to {country.dial} {phone}.
-                </p>
-                <input value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, otpLength))} placeholder={"•".repeat(otpLength)}
-                  onKeyDown={(e) => e.key === "Enter" && code.length >= otpLength && verify()}
-                  style={{ marginTop: 12, width: "100%", textAlign: "center", fontSize: 26, fontWeight: 700, letterSpacing: otpLength === 6 ? 8 : 12, border: `1.5px solid ${T.border}`, borderRadius: 14, padding: 14, background: T.bg, color: T.text }} />
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 10 }}>
-                  <span style={{ fontSize: 11.5, color: T.textFaint }}>Code sent via SMS</span>
-                  <button disabled={resendSec > 0 || busy} onClick={sendOtp} style={{ fontSize: 12, fontWeight: 700, color: resendSec > 0 ? T.textFaint : green }}>
-                    {resendSec > 0 ? `Resend OTP in ${resendSec}s` : "Resend OTP"}
-                  </button>
-                </div>
-                <div style={{ display: "flex", gap: 10, marginTop: 12 }}>
-                  <button onClick={() => { setStep("phone"); setCode(""); setError(""); setResendSec(0); }} style={{ background: T.bg, color: T.text, borderRadius: 13, padding: "13px 16px", fontWeight: 600, fontSize: 13.5 }}>Back</button>
-                  <button onClick={verify} disabled={code.length < otpLength || busy}
-                    style={{ flex: 1, background: brandGradient, color: "#fff", borderRadius: 13, padding: 13, fontWeight: 700, fontSize: 14.5 }}>
-                    {busy ? "Verifying…" : "Verify & Sign In"}
-                  </button>
-                </div>
-              </>
-            )}
-          </>
-        )}
-
-        {isFirebaseConfigured() && (
-          <>
-            <div style={{ display: "flex", alignItems: "center", gap: 10, margin: "14px 0 10px" }}>
-              <div style={{ flex: 1, height: 1, background: T.border }} />
-              <span style={{ fontSize: 10.5, fontWeight: 600, color: T.textFaint }}>OR</span>
-              <div style={{ flex: 1, height: 1, background: T.border }} />
-            </div>
-            <button onClick={handleGoogleLogin} disabled={busy}
-              style={{ width: "100%", border: `1px solid ${T.border}`, background: T.bg, color: T.text, borderRadius: 12, padding: "10px 12px", fontSize: 13, fontWeight: 700 }}>
-              Continue with Google
-            </button>
-          </>
-        )}
-
+        {info && <p style={{ color: green, fontSize: 12, marginTop: 10, fontWeight: 600 }}>{info}</p>}
         {error && <p style={{ color: "#EF4444", fontSize: 12.5, marginTop: 10, fontWeight: 500 }}>{error}</p>}
 
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 16 }}>
-          {["End-to-end encrypted", "Voice & Video", "Multi-device"].map((tag) => (
-            <span key={tag} style={{ fontSize: 10.5, fontWeight: 600, color: T.textMuted, background: T.bg, borderRadius: 999, padding: "4px 9px" }}>{tag}</span>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 18, justifyContent: "center" }}>
+          {["🎭 Stickers & Emojis", "🎙️ Voice Notes", "📊 Live Polls", "🔒 Email Verified"].map((tag) => (
+            <span key={tag} style={{ fontSize: 10.5, fontWeight: 600, color: T.textMuted, background: T.bg, borderRadius: 999, padding: "4px 10px" }}>{tag}</span>
           ))}
         </div>
       </div>
@@ -4143,8 +3801,8 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
               {chatSearchQuery.trim()
                 ? `No messages match "${chatSearchQuery.trim()}"`
                 : loadingMessages
-                  ? "Loading messages…"
-                  : (chat.isSecret ? "Messages are end-to-end encrypted 🔒" : "No messages yet — say hello!")}
+                  ? "⏳ Loading messages…"
+                  : (chat.isSecret ? "Messages are end-to-end encrypted 🔒" : "👋 No messages yet — say hello! ✨")}
             </span>
           </div>
         ) : (
@@ -4352,6 +4010,7 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
               {shown.map((s) => (
                 <button
                   key={`${stickerCategory}-${s}`}
+                  className="cn-sticker-tile"
                   onClick={async () => {
                     if (chat.isSecret) {
                       onNotify?.({ title: "Secret Chat", body: "Stickers aren't supported in Secret Chats yet.", tone: "warn" });
@@ -4365,7 +4024,7 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
                       onNotify?.({ title: "Sticker failed", body: e.message || "Could not send sticker.", tone: "error" });
                     }
                   }}
-                  style={{ fontSize: 28, padding: 4, borderRadius: 10, background: T.bg }}
+                  style={{ background: T.bg, border: `1px solid ${T.border}` }}
                 >
                   {s}
                 </button>
