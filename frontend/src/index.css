@@ -507,7 +507,13 @@ textarea:focus {
 }
 .cn-login-bg {
   position: relative;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
+  height: 100dvh;
+}
+.cn-login-card {
+  margin: auto;
+  padding: 26px 24px;
 }
 .cn-sticker-float {
   position: absolute;

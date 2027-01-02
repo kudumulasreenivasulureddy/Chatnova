@@ -936,9 +936,8 @@ function Avatar({ name, size = 40, online, color = "#7C6FE0", avatarUrl }) {
   );
 }
 
-/* ---------------- Login (Email OTP ONLY — no phone number login) ---------------- */
+/* ---------------- Login (Email + Real-Time OTP ONLY) ---------------- */
 function LoginScreen({ T, onLoggedIn }) {
-  const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [emailOtpConfigured, setEmailOtpConfigured] = useState(null); // null = checking, true/false
   const [emailOtpStep, setEmailOtpStep] = useState("enter"); // "enter" | "verify"
@@ -950,6 +949,7 @@ function LoginScreen({ T, onLoggedIn }) {
 
   const checkEmailStatus = useCallback(() => {
     setEmailOtpConfigured(null);
+    setError("");
     api.getEmailOtpStatus()
       .then((st) => setEmailOtpConfigured(Boolean(st?.configured)))
       .catch(() => setEmailOtpConfigured(false));
@@ -983,7 +983,9 @@ function LoginScreen({ T, onLoggedIn }) {
       setResendSec(30);
       setInfo(res?.message || `Verification code sent to ${email.trim()} 📬`);
     } catch (e) {
-      setError(e.message || "Could not send verification email.");
+      const msg = e.message || "Could not send verification email.";
+      if (/not configured/i.test(msg)) setEmailOtpConfigured(false);
+      else setError(msg);
     } finally {
       setBusy(false);
     }
@@ -999,7 +1001,6 @@ function LoginScreen({ T, onLoggedIn }) {
       const data = await api.verifyEmailOtp({
         email: email.trim(),
         code: emailOtpCode.trim(),
-        name: fullName.trim() || undefined,
       });
       finishLogin(data);
     } catch (e) {
@@ -1018,6 +1019,8 @@ function LoginScreen({ T, onLoggedIn }) {
     { e: "🔒", top: "44%", right: "5%", delay: "2.8s" },
   ];
 
+  const canSend = isValidEmail && emailOtpConfigured === true && !busy;
+
   return (
     <div className="cn-login-bg">
       {floatingStickers.map((s, idx) => (
@@ -1032,30 +1035,30 @@ function LoginScreen({ T, onLoggedIn }) {
       ))}
 
       <div className="cn-login-card" style={{ background: T.card, border: `1px solid ${T.border}`, position: "relative", zIndex: 2 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 18 }}>
-          <div style={{ width: 50, height: 50, borderRadius: 16, background: brandGradient, display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 10px 24px rgba(0,168,132,0.32)", fontSize: 24 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 14 }}>
+          <div style={{ width: 46, height: 46, borderRadius: 15, background: brandGradient, display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 10px 24px rgba(0,168,132,0.32)", fontSize: 22 }}>
             💬
           </div>
           <div>
-            <p style={{ margin: 0, fontSize: 21, fontWeight: 800, color: T.text, letterSpacing: -0.4 }}>Chatnova ✨</p>
+            <p style={{ margin: 0, fontSize: 20, fontWeight: 800, color: T.text, letterSpacing: -0.4 }}>Chatnova ✨</p>
             <p style={{ margin: 0, fontSize: 11.5, fontWeight: 600, color: green }}>Private Email Login · Real-Time Chat</p>
           </div>
         </div>
 
-        <h1 style={{ fontSize: 21, fontWeight: 800, margin: "0 0 6px", color: T.text, letterSpacing: -0.4 }}>
+        <h1 style={{ fontSize: 20, fontWeight: 800, margin: "0 0 6px", color: T.text, letterSpacing: -0.4 }}>
           {emailOtpStep === "verify" ? "Check your inbox 📬" : "Sign in with Email 💌"}
         </h1>
-        <p style={{ margin: "0 0 16px", fontSize: 13, color: T.textMuted, lineHeight: 1.5 }}>
+        <p style={{ margin: "0 0 14px", fontSize: 13, color: T.textMuted, lineHeight: 1.5 }}>
           {emailOtpStep === "verify"
             ? <>Enter the 6-digit OTP we sent to <strong style={{ color: T.text }}>{email.trim()}</strong> to unlock Chatnova.</>
-            : "Enter your email address and we'll send a 6-digit one-time passcode to verify it's you. No phone number needed!"}
+            : "Enter your email address and we'll send a 6-digit one-time passcode to verify it's you."}
         </p>
 
         {emailOtpConfigured === false && emailOtpStep === "enter" && (
           <div style={{ marginBottom: 14, padding: "11px 13px", borderRadius: 12, background: "rgba(217,119,6,0.12)", border: "1px solid rgba(217,119,6,0.35)", fontSize: 12, color: T.text, lineHeight: 1.45 }}>
             <p style={{ margin: "0 0 4px", fontWeight: 700 }}>⚠️ Email OTP server not connected yet</p>
             <p style={{ margin: "0 0 8px", color: T.textMuted }}>
-              To deliver real 6-digit OTP emails, set <code>EMAIL_PROVIDER</code> (<code>brevo</code> or <code>resend</code>), <code>EMAIL_API_KEY</code>, and <code>EMAIL_FROM</code> in Render Environment.
+              Add <code>EMAIL_PROVIDER</code> (<code>brevo</code> or <code>resend</code>), <code>EMAIL_API_KEY</code>, and <code>EMAIL_FROM</code> in Render Environment to deliver real 6-digit OTP emails.
             </p>
             <button onClick={checkEmailStatus} style={{ fontSize: 11.5, fontWeight: 700, color: green }}>
               ↻ Recheck server status
@@ -1068,46 +1071,31 @@ function LoginScreen({ T, onLoggedIn }) {
             <label style={{ display: "block", fontSize: 11.5, fontWeight: 700, color: T.textMuted, marginBottom: 5 }}>
               Email address
             </label>
-            <div className="cn-input-focus" style={{ display: "flex", alignItems: "center", gap: 8, border: `1.5px solid ${T.border}`, borderRadius: 13, padding: "11px 13px", background: T.bg, marginBottom: 10 }}>
+            <div className="cn-input-focus" style={{ display: "flex", alignItems: "center", gap: 8, border: `1.5px solid ${T.border}`, borderRadius: 13, padding: "11px 13px", background: T.bg }}>
               <span style={{ fontSize: 16 }}>📧</span>
               <input
                 type="email"
                 autoFocus
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && isValidEmail && !busy && handleSendEmailOtp()}
+                onKeyDown={(e) => e.key === "Enter" && canSend && handleSendEmailOtp()}
                 placeholder="you@example.com"
                 style={{ border: "none", outline: "none", flex: 1, fontSize: 14.5, background: "transparent", color: T.text }}
               />
             </div>
 
-            <label style={{ display: "block", fontSize: 11.5, fontWeight: 700, color: T.textMuted, marginBottom: 5 }}>
-              Display name <span style={{ fontWeight: 500, color: T.textFaint }}>(optional for new accounts)</span>
-            </label>
-            <div className="cn-input-focus" style={{ display: "flex", alignItems: "center", gap: 8, border: `1.5px solid ${T.border}`, borderRadius: 13, padding: "11px 13px", background: T.bg }}>
-              <span style={{ fontSize: 16 }}>😊</span>
-              <input
-                type="text"
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && isValidEmail && !busy && handleSendEmailOtp()}
-                placeholder="What should friends call you?"
-                style={{ border: "none", outline: "none", flex: 1, fontSize: 14, background: "transparent", color: T.text }}
-              />
-            </div>
-
             <button
               onClick={handleSendEmailOtp}
-              disabled={busy || !isValidEmail || emailOtpConfigured === false}
+              disabled={!canSend}
               style={{
-                marginTop: 14, width: "100%", borderRadius: 13, padding: 13.5, fontWeight: 700, fontSize: 14.5,
-                background: isValidEmail && emailOtpConfigured !== false ? brandGradient : T.bg,
-                color: isValidEmail && emailOtpConfigured !== false ? "#fff" : T.textFaint,
-                border: isValidEmail && emailOtpConfigured !== false ? "none" : `1px solid ${T.border}`,
-                boxShadow: isValidEmail && emailOtpConfigured !== false ? "0 8px 20px rgba(0,168,132,0.28)" : "none",
+                marginTop: 14, width: "100%", borderRadius: 13, padding: 13, fontWeight: 700, fontSize: 14.5,
+                background: canSend ? brandGradient : T.bg,
+                color: canSend ? "#fff" : T.textMuted,
+                border: canSend ? "none" : `1px solid ${T.border}`,
+                boxShadow: canSend ? "0 8px 20px rgba(0,168,132,0.28)" : "none",
               }}
             >
-              {busy ? "Sending OTP… ⏳" : "Send Verification Code 📨"}
+              {busy ? "Sending OTP… ⏳" : emailOtpConfigured === null ? "Checking server… ⏳" : "Send Verification Code 📨"}
             </button>
           </div>
         ) : (
@@ -1125,7 +1113,7 @@ function LoginScreen({ T, onLoggedIn }) {
               <button onClick={() => { setEmailOtpStep("enter"); setEmailOtpCode(""); setError(""); setInfo(""); }} style={{ fontSize: 12, fontWeight: 600, color: T.textMuted }}>
                 ← Change email
               </button>
-              <button disabled={resendSec > 0 || busy} onClick={handleSendEmailOtp} style={{ fontSize: 12, fontWeight: 700, color: resendSec > 0 ? T.textFaint : green }}>
+              <button disabled={resendSec > 0 || busy} onClick={handleSendEmailOtp} style={{ fontSize: 12, fontWeight: 700, color: resendSec > 0 ? T.textMuted : green }}>
                 {resendSec > 0 ? `Resend in ${resendSec}s` : "↻ Resend OTP"}
               </button>
             </div>
@@ -1133,9 +1121,9 @@ function LoginScreen({ T, onLoggedIn }) {
               onClick={handleVerifyEmailOtp}
               disabled={busy || emailOtpCode.length !== 6}
               style={{
-                width: "100%", borderRadius: 13, padding: 13.5, fontWeight: 700, fontSize: 14.5,
+                width: "100%", borderRadius: 13, padding: 13, fontWeight: 700, fontSize: 14.5,
                 background: emailOtpCode.length === 6 ? brandGradient : T.bg,
-                color: emailOtpCode.length === 6 ? "#fff" : T.textFaint,
+                color: emailOtpCode.length === 6 ? "#fff" : T.textMuted,
                 border: emailOtpCode.length === 6 ? "none" : `1px solid ${T.border}`,
                 boxShadow: emailOtpCode.length === 6 ? "0 8px 20px rgba(0,168,132,0.28)" : "none",
               }}
@@ -1148,7 +1136,7 @@ function LoginScreen({ T, onLoggedIn }) {
         {info && <p style={{ color: green, fontSize: 12, marginTop: 10, fontWeight: 600 }}>{info}</p>}
         {error && <p style={{ color: "#EF4444", fontSize: 12.5, marginTop: 10, fontWeight: 500 }}>{error}</p>}
 
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 18, justifyContent: "center" }}>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 16, justifyContent: "center" }}>
           {["🎭 Stickers & Emojis", "🎙️ Voice Notes", "📊 Live Polls", "🔒 Email Verified"].map((tag) => (
             <span key={tag} style={{ fontSize: 10.5, fontWeight: 600, color: T.textMuted, background: T.bg, borderRadius: 999, padding: "4px 10px" }}>{tag}</span>
           ))}
