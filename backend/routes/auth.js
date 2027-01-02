@@ -1,6 +1,6 @@
 import { Router } from "express";
 import crypto from "node:crypto";
-import { db, uuid } from "../db.js";
+import { db, uuid, withDbLock } from "../db.js";
 import { requireAuth } from "../middleware/auth.js";
 import { signAccessToken, createSession, rotateSession } from "../services/sessionService.js";
 import { otpSendLimiter, otpVerifyLimiter } from "../services/security/rateLimiter.js";
@@ -382,14 +382,16 @@ router.post("/email-otp/send", otpSendLimiter, async (req, res) => {
     return res.status(502).json({ error: `Email delivery failed (${cfg.provider}): ${e.message}` });
   }
 
-  await db.read();
-  db.data.emailOtps ||= {};
-  db.data.emailOtps[email] = {
-    codeHash: hashOtp(email, code),
-    expiresAt: Date.now() + 10 * 60 * 1000,
-    provider: cfg.provider,
-  };
-  await db.write();
+  await withDbLock(async () => {
+    await db.read();
+    db.data.emailOtps ||= {};
+    db.data.emailOtps[email] = {
+      codeHash: hashOtp(email, code),
+      expiresAt: Date.now() + 10 * 60 * 1000,
+      provider: cfg.provider,
+    };
+    await db.write();
+  });
 
   res.json({ ok: true, provider: cfg.provider, otpLength: 6, message: `Verification code sent to ${email}` });
 });
@@ -406,36 +408,42 @@ router.post("/email-otp/verify", otpVerifyLimiter, async (req, res) => {
     return res.status(400).json({ error: "Enter a valid email and 6-digit OTP code" });
   }
 
-  await db.read();
-  db.data.emailOtps ||= {};
-  const record = db.data.emailOtps[email];
-  const validHash = record?.codeHash
-    && record.codeHash.length === hashOtp(email, code).length
-    && crypto.timingSafeEqual(Buffer.from(record.codeHash, "hex"), Buffer.from(hashOtp(email, code), "hex"));
-  if (!record || !validHash || Date.now() > record.expiresAt) {
-    return res.status(400).json({ error: "Invalid or expired email OTP code" });
-  }
-  delete db.data.emailOtps[email];
+  const outcome = await withDbLock(async () => {
+    await db.read();
+    db.data.emailOtps ||= {};
+    const record = db.data.emailOtps[email];
+    const expectedHash = hashOtp(email, code);
+    const validHash = record?.codeHash
+      && record.codeHash.length === expectedHash.length
+      && crypto.timingSafeEqual(Buffer.from(record.codeHash, "hex"), Buffer.from(expectedHash, "hex"));
+    if (!record || !validHash || Date.now() > record.expiresAt) {
+      return { status: 400, error: "Invalid or expired email OTP code" };
+    }
+    delete db.data.emailOtps[email];
 
-  let user = db.data.users.find((u) => u.email && u.email.toLowerCase() === email);
-  const isNewUser = !user;
-  if (!user) {
-    user = {
-      id: "u_" + uuid().slice(0, 8),
-      name: name || email.split("@")[0],
-      email,
-      emailVerified: true,
-      phone: phone && phone.length === 10 ? phone : "",
-      authMethod: "email_otp",
-      ...makeDefaultUserFields(),
-    };
-    db.data.users.push(user);
-  } else {
-    user.emailVerified = true;
-    user.lastSeen = Date.now();
-  }
+    let user = db.data.users.find((u) => u.email && u.email.toLowerCase() === email);
+    const isNewUser = !user;
+    if (!user) {
+      user = {
+        id: "u_" + uuid().slice(0, 8),
+        name: name || email.split("@")[0],
+        email,
+        emailVerified: true,
+        phone: phone && phone.length === 10 ? phone : "",
+        authMethod: "email_otp",
+        ...makeDefaultUserFields(),
+      };
+      db.data.users.push(user);
+    } else {
+      user.emailVerified = true;
+      user.lastSeen = Date.now();
+    }
+    await db.write();
+    return { status: 200, user, isNewUser };
+  });
+  if (outcome.error) return res.status(outcome.status).json({ error: outcome.error });
 
-  const session = await issueUserSession(req, user, { deviceId, deviceName, isNewUser });
+  const session = await issueUserSession(req, outcome.user, { deviceId, deviceName, isNewUser: outcome.isNewUser });
   res.json({ ...session, provider: "email_otp" });
 });
 

@@ -40,13 +40,13 @@ setInterval(() => {
 
 // Pre-configured limiters for the specific brute-force-sensitive endpoints:
 export const otpSendLimiter = rateLimit({
-  windowMs: 10 * 60 * 1000, max: 5, // 5 OTP requests per phone per 10 minutes
-  keyFn: (req) => `otp-send:${req.body?.phone || req.ip}`,
+  windowMs: 10 * 60 * 1000, max: 5, // 5 OTP requests per email/phone per 10 minutes
+  keyFn: (req) => `otp-send:${String(req.body?.email || "").trim().toLowerCase() || req.body?.phone || req.ip}`,
 });
 
 export const otpVerifyLimiter = rateLimit({
-  windowMs: 10 * 60 * 1000, max: 8, // 8 verify attempts per phone per 10 minutes (covers typos)
-  keyFn: (req) => `otp-verify:${req.body?.phone || req.ip}`,
+  windowMs: 10 * 60 * 1000, max: 8, // 8 verify attempts per email/phone per 10 minutes (covers typos)
+  keyFn: (req) => `otp-verify:${String(req.body?.email || "").trim().toLowerCase() || req.body?.phone || req.ip}`,
 });
 
 export const loginPinLimiter = rateLimit({

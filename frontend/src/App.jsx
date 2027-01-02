@@ -16,21 +16,12 @@ import {
 import QRCode from "qrcode";
 import jsQR from "jsqr";
 import { api, getServerOrigin, setServerOrigin, resolveMediaUrl, safeRandomUUID } from "./api.js";
-import { connectSocket, connectQrSocket, getSocket, disconnectSocket, subscribeConnectionState, forceReconnectSocket } from "./socket.js";
+import { connectSocket, getSocket, disconnectSocket, subscribeConnectionState, forceReconnectSocket } from "./socket.js";
 import { subscribeCollection, setLastSeq } from "./realtimeDb.js";
 import { enqueue, flushQueue, getQueue } from "./v8/offlineQueue.js";
 import { CallManager } from "./webrtc.js";
 import { FILTERS, BACKGROUNDS, FACE_FILTERS } from "./videoEffects.js";
 import { getOrCreateKeypair, encryptForChat, decryptFromChat, isSecretChatSupported } from "./crypto.js";
-import {
-  OTP_PROVIDER,
-  getActiveAuthMode,
-  isFirebaseConfigured,
-  sendPhoneOtp,
-  verifyPhoneOtp,
-  signInWithGoogle,
-  signInWithEmail,
-} from "./services/authService.js";
 import {
   buildInviteLink,
   buildInviteMessage,

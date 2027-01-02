@@ -815,17 +815,21 @@ router.patch("/:chatId/messages/:msgId/live-location", async (req, res) => {
 
 // POST /api/chats/:chatId/messages/:msgId/live-location/stop
 router.post("/:chatId/messages/:msgId/live-location/stop", async (req, res) => {
-  await db.read();
-  const chat = db.data.chats.find((c) => c.id === req.params.chatId);
-  if (!chat || !chat.members.includes(req.userId)) return res.status(404).json({ error: "Chat not found" });
-  const msg = db.data.messages.find((m) => m.id === req.params.msgId && m.chatId === chat.id && m.kind === "live_location");
-  if (!msg) return res.status(404).json({ error: "Live location message not found" });
-  if (msg.from !== req.userId) return res.status(403).json({ error: "Only the sharer can stop this" });
-  msg.liveUntil = Date.now();
-  msg.updatedAt = Date.now();
-  await db.write();
-  emitToChatMembers(chat, "message:update", msg);
-  res.json(msg);
+  const outcome = await withDbLock(async () => {
+    await db.read();
+    const chat = db.data.chats.find((c) => c.id === req.params.chatId);
+    if (!chat || !chat.members.includes(req.userId)) return { status: 404, error: "Chat not found" };
+    const msg = db.data.messages.find((m) => m.id === req.params.msgId && m.chatId === chat.id && m.kind === "live_location");
+    if (!msg) return { status: 404, error: "Live location message not found" };
+    if (msg.from !== req.userId) return { status: 403, error: "Only the sharer can stop this" };
+    msg.liveUntil = Date.now() - 1;
+    msg.updatedAt = Date.now();
+    await db.write();
+    return { status: 200, chat, msg: { ...msg } };
+  });
+  if (outcome.error) return res.status(outcome.status).json({ error: outcome.error });
+  emitToChatMembers(outcome.chat, "message:update", outcome.msg);
+  res.json(outcome.msg);
 });
 
 export default router;

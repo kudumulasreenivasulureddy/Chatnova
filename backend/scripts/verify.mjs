@@ -1,5 +1,6 @@
 import { spawn } from "child_process";
 import fs from "fs";
+import http from "http";
 import os from "os";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -366,6 +367,84 @@ try {
     assert(sorted, "Restored message history is ordered chronologically");
   } finally {
     srv2.kill("SIGTERM");
+    await new Promise((r) => setTimeout(r, 300));
+  }
+
+  // Verify FULL real-time Email OTP flow end-to-end with a local webhook receiver (no fake OTPs!)
+  let receivedOtp = null;
+  let receivedTo = null;
+  const hookSrv = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => { body += c; });
+    req.on("end", () => {
+      try {
+        const parsed = JSON.parse(body || "{}");
+        receivedTo = parsed.to;
+        receivedOtp = parsed.otp;
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ id: "hook-msg-1" }));
+      } catch {
+        res.writeHead(400); res.end();
+      }
+    });
+  });
+  await new Promise((resolve) => hookSrv.listen(0, "127.0.0.1", resolve));
+  const hookPort = hookSrv.address().port;
+  const emailPort = TEST_PORT + 1;
+  const EMAIL_BASE = `http://127.0.0.1:${emailPort}`;
+  const srv3 = spawn(process.execPath, ["backend/server.js"], {
+    cwd: APP_DIR,
+    env: {
+      ...process.env,
+      PORT: String(emailPort),
+      HOST: "127.0.0.1",
+      SQLITE_DB_PATH: TEMP_DB,
+      EMAIL_PROVIDER: "webhook",
+      EMAIL_WEBHOOK_URL: `http://127.0.0.1:${hookPort}/send`,
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  try {
+    let up3 = false;
+    for (let i = 0; i < 40; i++) {
+      try { const r = await fetch(`${EMAIL_BASE}/api/ping`); if (r.ok) { up3 = true; break; } } catch {}
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    assert(up3, "Email-OTP-enabled backend booted cleanly");
+    const est = await (await fetch(`${EMAIL_BASE}/api/auth/email-otp/status`)).json();
+    assert(est.configured === true && est.provider === "webhook", "GET /email-otp/status reports configured webhook");
+
+    const testEmail = "otptest@example.com";
+    const sendRes = await fetch(`${EMAIL_BASE}/api/auth/email-otp/send`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: testEmail }),
+    });
+    assert(sendRes.status === 200 && receivedTo === testEmail && /^\d{6}$/.test(String(receivedOtp)), "POST /email-otp/send dispatched real 6-digit OTP to email webhook");
+
+    const wrongRes = await fetch(`${EMAIL_BASE}/api/auth/email-otp/verify`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: testEmail, code: receivedOtp === "000000" ? "111111" : "000000", deviceId: "dev-eotp" }),
+    });
+    assert(wrongRes.status === 400, "POST /email-otp/verify rejects wrong OTP (400)");
+
+    const okRes = await fetch(`${EMAIL_BASE}/api/auth/email-otp/verify`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: testEmail, code: receivedOtp, name: "OTP User", deviceId: "dev-eotp", deviceName: "Email OTP Test" }),
+    });
+    const okData = await okRes.json();
+    assert(okRes.status === 200 && okData.accessToken && okData.user?.emailVerified === true && okData.user?.name === "OTP User", "POST /email-otp/verify verifies real OTP and issues JWT");
+
+    const reuseRes = await fetch(`${EMAIL_BASE}/api/auth/email-otp/verify`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: testEmail, code: receivedOtp, deviceId: "dev-eotp" }),
+    });
+    assert(reuseRes.status === 400, "POST /email-otp/verify enforces one-time OTP use (400 on reuse)");
+
+    const meRes = await fetch(`${EMAIL_BASE}/api/users/me`, { headers: { Authorization: `Bearer ${okData.accessToken}` } });
+    assert(meRes.status === 200, "Email OTP session JWT grants access to /api/users/me");
+  } finally {
+    srv3.kill("SIGTERM");
+    hookSrv.close();
     await new Promise((r) => setTimeout(r, 300));
   }
 
