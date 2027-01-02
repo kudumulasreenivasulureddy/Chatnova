@@ -1,22 +1,26 @@
-import { db } from "../../db.js";
+import { db, withDbLock } from "../../db.js";
 
 export async function hideChat(userId, chatId) {
-  await db.read();
-  const chat = db.data.chats.find((c) => c.id === chatId);
-  if (!chat || !chat.members.includes(userId)) throw new Error("Chat not found");
-  chat.hiddenBy ||= [];
-  if (!chat.hiddenBy.includes(userId)) chat.hiddenBy.push(userId);
-  await db.write();
-  return { ok: true };
+  return withDbLock(async () => {
+    await db.read();
+    const chat = db.data.chats.find((c) => c.id === chatId);
+    if (!chat || !chat.members.includes(userId)) throw new Error("Chat not found");
+    chat.hiddenBy ||= [];
+    if (!chat.hiddenBy.includes(userId)) chat.hiddenBy.push(userId);
+    await db.write();
+    return { ok: true };
+  });
 }
 
 export async function unhideChat(userId, chatId) {
-  await db.read();
-  const chat = db.data.chats.find((c) => c.id === chatId);
-  if (!chat || !chat.members.includes(userId)) throw new Error("Chat not found");
-  chat.hiddenBy = (chat.hiddenBy || []).filter((id) => id !== userId);
-  await db.write();
-  return { ok: true };
+  return withDbLock(async () => {
+    await db.read();
+    const chat = db.data.chats.find((c) => c.id === chatId);
+    if (!chat || !chat.members.includes(userId)) throw new Error("Chat not found");
+    chat.hiddenBy = (chat.hiddenBy || []).filter((id) => id !== userId);
+    await db.write();
+    return { ok: true };
+  });
 }
 
 // isHiddenFor(chat, userId) — used by routes/chats.js to filter BOTH the normal chat
