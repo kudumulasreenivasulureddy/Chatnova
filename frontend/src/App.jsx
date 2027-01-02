@@ -3771,6 +3771,9 @@ function ChatScreen({ T, chat, me, presence, lastSeen, connState, onOpenLiveModa
         setLocationPickerOpen(false);
         setScheduleOpen(false);
         setLightboxImage(null);
+        setMediaDrawerOpen(false);
+        setSelectMode(false);
+        setSelectedMsgIds(new Set());
         setMoreMenuOpen(false);
         setAttachMenuOpen(false);
       }

@@ -301,6 +301,23 @@ try {
   const schedDel = await fetch(`${BASE}/api/scheduled/${sched.id}`, { method: "DELETE", headers: h });
   assert(schedDel.status === 200, "DELETE /scheduled/:id cancels scheduled message");
 
+  // Verify dangerous javascript: URLs are rejected across messages, statuses, and avatars
+  const badMsgUrl = await fetch(`${BASE}/api/chats/${cid}/messages`, {
+    method: "POST", headers: h,
+    body: JSON.stringify({ kind: "document", text: "bad", fileUrl: "javascript:alert(1)" }),
+  });
+  assert(badMsgUrl.status === 400, "POST /messages blocks javascript: fileUrl (400)");
+  const badStatusUrl = await fetch(`${BASE}/api/statuses`, {
+    method: "POST", headers: h,
+    body: JSON.stringify({ kind: "photo", fileUrl: "javascript:alert(1)" }),
+  });
+  assert(badStatusUrl.status === 400, "POST /statuses blocks javascript: fileUrl (400)");
+  const badAvatarUrl = await fetch(`${BASE}/api/users/me`, {
+    method: "PATCH", headers: h,
+    body: JSON.stringify({ avatarUrl: "javascript:alert(1)" }),
+  });
+  assert(badAvatarUrl.status === 400, "PATCH /users/me blocks javascript: avatarUrl (400)");
+
   // Verify X-Request-Id correlation header is present
   const reqIdRes = await fetch(`${BASE}/api/ping`);
   assert(Boolean(reqIdRes.headers.get("x-request-id")), "API responses include X-Request-Id correlation header");

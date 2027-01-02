@@ -75,12 +75,26 @@ function getProvider() {
   return isS3Configured() ? s3Provider : localProvider;
 }
 
+function safeUserForBackup(u) {
+  if (!u) return null;
+  const { passwordHash, passwordSalt, ...safe } = u;
+  if (safe.appLock) {
+    const { pinHash, pinSalt, ...safeLock } = safe.appLock;
+    safe.appLock = safeLock;
+  }
+  if (safe.twoFactor) {
+    const { secret, pendingSecret, backupCodesHashed, ...safe2fa } = safe.twoFactor;
+    safe.twoFactor = safe2fa;
+  }
+  return safe;
+}
+
 export async function createBackup(userId) {
   await db.read();
   const chatIds = db.data.chats.filter((c) => c.members.includes(userId)).map((c) => c.id);
   const payload = {
     exportedAt: Date.now(),
-    user: db.data.users.find((u) => u.id === userId),
+    user: safeUserForBackup(db.data.users.find((u) => u.id === userId)),
     chats: db.data.chats.filter((c) => chatIds.includes(c.id)),
     messages: db.data.messages.filter((m) => chatIds.includes(m.chatId)),
   };

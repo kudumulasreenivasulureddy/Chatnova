@@ -324,6 +324,9 @@ router.post("/:id/messages", async (req, res) => {
   }
 
   const { text, kind, fileUrl, scheduledFor, cipher, location, poll, liveDurationMs, clientTempId, replyTo } = req.body;
+  if (fileUrl !== undefined && fileUrl !== null && fileUrl !== "" && !/^(\/uploads\/|https?:\/\/)/i.test(String(fileUrl).trim())) {
+    return res.status(400).json({ error: "Invalid attachment URL" });
+  }
 
   // Idempotency guard: prevent duplicate DB messages if a client retries with the same clientTempId.
   if (clientTempId) {
